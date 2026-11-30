@@ -1,0 +1,12 @@
+name = "sitepitch-api"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+SUPABASE_URL = "https://funwsaaunjywnamertvw.supabase.co"
+SUPABASE_PUBLISHABLE_KEY = "sb_publishable_RRglSHhVIG0vxhzv_7Z6_A__CMA3moF"
+ALLOWED_ORIGINS = "https://getsitepitch.pages.dev,https://getsitepitch.netlify.app"
+
+# Configure secrets separately; never commit secrets.
+# npx wrangler secret put PAGESPEED_API_KEY
