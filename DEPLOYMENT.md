@@ -3,7 +3,7 @@
 ## Supabase
 
 1. Back up the database.
-2. If the base schema is already installed, run only `database/razorpay-migration.sql` in the Supabase SQL Editor. If not, run `database/schema.sql` first, then the Razorpay migration.
+2. If the base schema is already installed from the earlier setup, run `database/razorpay-migration.sql` in the Supabase SQL Editor. For a fresh installation, run `database/schema.sql` (it includes the same billing migration).
 3. Enable email/password authentication.
 4. Set the Supabase Site URL and allowed redirect URLs to `https://getsitepitch.pages.dev` and `https://getsitepitch.pages.dev/app.html`.
 5. Never expose a service-role key in frontend code.
@@ -45,6 +45,7 @@ Deploy the repository root as a static site. No build command is required. For C
 - A signed-in user can scan a public HTTPS website and see its report.
 - Confirm scan persistence and quotas against the live Supabase schema.
 - Test that one account cannot access another account's data.
+- Complete a Razorpay test-mode purchase and verify the payment row, webhook and plan quota before switching to live keys.
 
 ## Billing behaviour and limitations
 
