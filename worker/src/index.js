@@ -1,0 +1,988 @@
+
+// GetSitePitch Worker API
+// Set ALLOWED_ORIGINS to your trusted frontend origin(s).
+
+function getCorsHeaders(request, env) {
+  const origin = request.headers.get("Origin");
+  const allowedOrigins = String(env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map(value => value.trim())
+    .filter(Boolean);
+
+  const headers = {
+    "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin"
+  };
+
+  if (origin && allowedOrigins.includes(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+
+  return headers;
+}
+
+function isAllowedOrigin(request, env) {
+  const origin = request.headers.get("Origin");
+  if (!origin) return true;
+  const allowedOrigins = String(env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map(value => value.trim())
+    .filter(Boolean);
+  return allowedOrigins.includes(origin);
+}
+
+async function authenticateSupabase(request, env) {
+  const authorization = request.headers.get("Authorization") || "";
+  const match = authorization.match(/^Bearer\s+([A-Za-z0-9._~-]+)$/i);
+  if (!match) return { ok: false };
+
+  const supabaseUrl = String(env.SUPABASE_URL || "").replace(/\/$/, "");
+  const publishableKey = env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY;
+
+  if (!supabaseUrl || !publishableKey) {
+    return { ok: false, configurationError: true };
+  }
+
+  try {
+    const response = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      method: "GET",
+      headers: {
+        "apikey": publishableKey,
+        "Authorization": `Bearer ${match[1]}`
+      },
+      signal: AbortSignal.timeout(8000)
+    });
+
+    if (!response.ok) return { ok: false };
+    const user = await response.json();
+    if (!user || typeof user.id !== "string" || !user.id) {
+      return { ok: false };
+    }
+    return { ok: true, user };
+  } catch {
+    return { ok: false, unavailable: true };
+  }
+}
+
+async function supabaseRpc(env, accessToken, functionName, args) {
+  const base = String(env.SUPABASE_URL || "").replace(/\/$/, "");
+  const key = env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY;
+  if (!base || !key) throw new Error("SUPABASE_CONFIGURATION_MISSING");
+  const response = await fetch(`${base}/rest/v1/rpc/${functionName}`, {
+    method: "POST",
+    headers: {
+      "apikey": key,
+      "Authorization": `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+      "Accept": "application/json"
+    },
+    body: JSON.stringify(args),
+    signal: AbortSignal.timeout(10000)
+  });
+  const raw = await response.text();
+  let data;
+  try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
+  if (!response.ok) {
+    const message = String(data?.message || data?.details || data?.hint || raw || "Database request failed");
+    if (message.includes("SCAN_QUOTA_EXCEEDED")) throw new Error("SCAN_QUOTA_EXCEEDED");
+    if (message.includes("AUTH_REQUIRED")) throw new Error("AUTH_REQUIRED");
+    throw new Error("SUPABASE_RPC_FAILED: " + message.slice(0, 300));
+  }
+  return data;
+}
+
+async function readLimitedBody(request, maxBytes) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        throw new Error("REQUEST_BODY_TOO_LARGE");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder().decode(bytes);
+}
+
+const json = (data, status = 200, cors = {}) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      ...cors,
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer"
+    }
+  });
+
+const PRIVATE_HOSTS = new Set([
+  "localhost",
+  "localhost.localdomain",
+  "metadata.google.internal",
+  "metadata"
+]);
+
+function isBlockedHost(host) {
+  host = String(host)
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+
+  if (
+    PRIVATE_HOSTS.has(host) ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".test") ||
+    host.endsWith(".invalid")
+  ) {
+    return true;
+  }
+
+  if (host.includes(":")) return true;
+
+  const v4 = host.match(
+    /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
+  );
+
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number);
+
+    if ([a, b, c, d].some(part => part > 255)) return true;
+
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 192 && b === 0) ||
+      (a === 192 && b === 88 && c === 99) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113)
+    );
+  }
+
+  return false;
+}
+
+function validateUrl(raw) {
+  let url;
+
+  try {
+    url = new URL(String(raw).trim());
+  } catch {
+    throw new Error("Enter a valid website URL.");
+  }
+
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw new Error("Only HTTP and HTTPS URLs are supported.");
+  }
+
+  if (url.username || url.password) {
+    throw new Error("URLs containing credentials are not allowed.");
+  }
+
+  if (isBlockedHost(url.hostname)) {
+    throw new Error("This hostname is not allowed.");
+  }
+
+  const port = Number(
+    url.port || (url.protocol === "https:" ? 443 : 80)
+  );
+
+  if (![80, 443].includes(port)) {
+    throw new Error("Only standard HTTP and HTTPS ports are allowed.");
+  }
+
+  url.hash = "";
+  return url;
+}
+
+async function fetchPublicPage(start) {
+  let current = start;
+
+  for (let i = 0; i < 4; i++) {
+    if (isBlockedHost(current.hostname)) {
+      throw new Error("A redirect targeted a blocked hostname.");
+    }
+
+    const res = await fetch(current.toString(), {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        "User-Agent": "GetSitePitchBot/1.0 (+public website analysis)",
+        "Accept": "text/html,application/xhtml+xml"
+      },
+      signal: AbortSignal.timeout(12000)
+    });
+
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers.get("Location");
+
+      if (!loc) {
+        throw new Error("Website returned an invalid redirect.");
+      }
+
+      current = validateUrl(new URL(loc, current).toString());
+      continue;
+    }
+
+    if (!res.ok) {
+      throw new Error(`Website returned HTTP ${res.status}.`);
+    }
+
+    const type = res.headers.get("content-type") || "";
+
+    if (
+      !type.includes("text/html") &&
+      !type.includes("application/xhtml+xml")
+    ) {
+      throw new Error("The submitted URL did not return an HTML page.");
+    }
+
+    if (!res.body) {
+      throw new Error("Website returned an empty response.");
+    }
+
+    const reader = res.body.getReader();
+    const chunks = [];
+    const MAX_SIZE = 1_500_000;
+    let size = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      const remaining = MAX_SIZE - size;
+      const allowedLength = Math.min(value.length, remaining);
+
+      if (allowedLength > 0) {
+        chunks.push(value.slice(0, allowedLength));
+        size += allowedLength;
+      }
+
+      if (allowedLength < value.length || size >= MAX_SIZE) {
+        await reader.cancel();
+        break;
+      }
+    }
+
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+
+    return {
+      html: new TextDecoder().decode(bytes),
+      truncated: size >= MAX_SIZE,
+      url: current.toString(),
+      headers: res.headers,
+      status: res.status
+    };
+  }
+
+  throw new Error("Too many redirects.");
+}
+
+const decode = s =>
+  s.replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
+
+function inspect(html, finalUrl, headers) {
+  const text = html.replace(/<!--[\s\S]*?-->/g, " ");
+
+  const get = re => {
+    const m = text.match(re);
+    return m
+      ? decode(m[1].replace(/<[^>]*>/g, " ").trim())
+      : "";
+  };
+
+  const title = get(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+
+  const description = (
+    text.match(
+      /<meta\b(?=[^>]*\bname\s*=\s*["']description["'])[^>]*\bcontent\s*=\s*["']([^"']*)["'][^>]*>/i
+    ) ||
+    text.match(
+      /<meta\b(?=[^>]*\bcontent\s*=\s*["']([^"']*)["'])[^>]*\bname\s*=\s*["']description["'][^>]*>/i
+    ) ||
+    []
+  )[1] || "";
+
+  const h1 = [...text.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi)]
+    .map(m => decode(m[1].replace(/<[^>]*>/g, " ").trim()))
+    .filter(Boolean);
+
+  const h2 = [...text.matchAll(/<h2\b[^>]*>/gi)].length;
+  const images = [...text.matchAll(/<img\b[^>]*>/gi)].map(m => m[0]);
+
+  const missingAlt = images.filter(
+    x => !(/\balt\s*=\s*["'][^"']*["']/i.test(x))
+  );
+
+  const links = [
+    ...text.matchAll(
+      /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi
+    )
+  ];
+
+  const forms = [...text.matchAll(/<form\b/gi)].length;
+  const tel = (text.match(/href\s*=\s*["']tel:/gi) || []).length;
+  const mailto = (text.match(/href\s*=\s*["']mailto:/gi) || []).length;
+  const wa = /wa\.me\/|api\.whatsapp\.com/i.test(text);
+
+  const booking =
+    /book now|book a room|reservation|appointment|schedule now/i.test(text);
+
+  const cta =
+    /contact us|get in touch|enquire|inquiry|request a quote|book now|call now|let.s talk/i.test(text);
+
+  const viewport =
+    /<meta\b[^>]*name\s*=\s*["']viewport["']/i.test(text);
+
+  const canonical =
+    /<link\b[^>]*rel\s*=\s*["']canonical["']/i.test(text);
+
+  const robots =
+    /<meta\b[^>]*name\s*=\s*["']robots["']/i.test(text);
+
+  const jsonld =
+    /<script\b[^>]*type\s*=\s*["']application\/ld\+json["']/i.test(text);
+
+  const og =
+    /<meta\b[^>]*property\s*=\s*["']og:title["']/i.test(text);
+
+  const https = new URL(finalUrl).protocol === "https:";
+  const issues = [];
+
+  const add = (
+    title,
+    category,
+    severity,
+    evidence,
+    explanation,
+    recommendation,
+    service
+  ) => issues.push({
+    title,
+    category,
+    severity,
+    evidence,
+    explanation,
+    recommendation,
+    service
+  });
+
+  if (!title) {
+    add(
+      "Missing page title",
+      "seo",
+      "high",
+      "No <title> element was found.",
+      "The page does not expose a title element in the retrieved HTML.",
+      "Add a unique, descriptive title that accurately reflects the business and page content.",
+      "On-page SEO"
+    );
+  } else if (title.length > 60) {
+    add(
+      "Long page title",
+      "seo",
+      "medium",
+      `Title contains ${title.length} characters.`,
+      "The title is longer than a commonly recommended display length; truncation may occur.",
+      "Rewrite the title to communicate the page topic clearly and concisely.",
+      "On-page SEO"
+    );
+  }
+
+  if (!description) {
+    add(
+      "Missing meta description",
+      "seo",
+      "high",
+      "No meta description was found.",
+      "Search engines may generate their own snippets instead of using a business-written summary.",
+      "Write a concise, unique description that accurately summarizes the page.",
+      "On-page SEO"
+    );
+  }
+
+  if (h1.length === 0) {
+    add(
+      "Missing primary heading",
+      "seo",
+      "high",
+      "No H1 element was found in the retrieved HTML.",
+      "A clear primary heading helps visitors and assistive technologies understand the page topic.",
+      "Add one descriptive H1 that communicates the page’s main purpose.",
+      "On-page SEO"
+    );
+  }
+
+  if (h1.length > 1) {
+    add(
+      "Multiple H1 headings",
+      "seo",
+      "medium",
+      `${h1.length} H1 elements detected.`,
+      "Multiple H1s are not automatically an error, but may indicate unclear content hierarchy.",
+      "Review the heading structure and make the primary page topic clear.",
+      "On-page SEO"
+    );
+  }
+
+  if (missingAlt.length) {
+    add(
+      "Images missing alt attributes",
+      "seo",
+      "medium",
+      `${missingAlt.length} of ${images.length} inspected image elements have no alt attribute.`,
+      "Images without an alt attribute may be inaccessible to people using screen readers.",
+      "Add meaningful alt text to informative images and empty alt text to decorative images.",
+      "Accessibility and SEO"
+    );
+  }
+
+  if (!canonical) {
+    add(
+      "Canonical link not detected",
+      "seo",
+      "low",
+      "No canonical link element was found.",
+      "A canonical URL can help communicate the preferred URL for a page when duplicate versions exist.",
+      "Review URL variants and add a canonical link if appropriate.",
+      "Technical SEO"
+    );
+  }
+
+  if (!viewport) {
+    add(
+      "Mobile viewport tag missing",
+      "mobile",
+      "high",
+      "No viewport meta tag was found.",
+      "Without a viewport declaration, mobile browsers may render the page at a desktop-sized layout.",
+      "Add a responsive viewport meta tag and verify layouts on real devices.",
+      "Mobile optimization"
+    );
+  }
+
+  if (!forms && !tel && !mailto && !wa && !cta && !booking) {
+    add(
+      "No obvious contact or enquiry pathway detected",
+      "conversion",
+      "high",
+      "No HTML form, telephone link, email link, WhatsApp link or common CTA text was detected.",
+      "Visitors may have difficulty finding a direct way to contact the business.",
+      "Add a prominent contact or enquiry action with a clear next step.",
+      "Conversion optimization"
+    );
+  }
+
+  if (!forms) {
+    add(
+      "No HTML form detected",
+      "conversion",
+      "medium",
+      "No <form> element was found in the retrieved HTML.",
+      "A form can provide a direct enquiry path without requiring visitors to switch apps.",
+      "Consider a short enquiry form if lead capture is important to this business.",
+      "Contact form development"
+    );
+  }
+
+  if (!booking) {
+    add(
+      "Booking or appointment language not detected",
+      "conversion",
+      "low",
+      "No common booking or appointment phrases were detected in page HTML.",
+      "For businesses that accept bookings, a clear booking path may reduce friction.",
+      "If the business accepts appointments or reservations, make the booking action easy to find.",
+      "Conversion optimization"
+    );
+  }
+
+  if (!https) {
+    add(
+      "Website is not using HTTPS",
+      "trust",
+      "critical",
+      "Final page URL uses HTTP.",
+      "Data sent over an unencrypted connection may be exposed in transit.",
+      "Configure HTTPS and redirect HTTP traffic to the secure version.",
+      "Website development"
+    );
+  }
+
+  if (!jsonld) {
+    add(
+      "Structured data not detected",
+      "seo",
+      "low",
+      "No JSON-LD script was detected.",
+      "Structured data can help describe entities and content to search engines when relevant.",
+      "Add accurate schema markup for the business and page type where appropriate.",
+      "Technical SEO"
+    );
+  }
+
+  if (!og) {
+    add(
+      "Open Graph title not detected",
+      "seo",
+      "low",
+      "No og:title meta property was detected.",
+      "Social platforms may have less control over how the page is represented when shared.",
+      "Add relevant Open Graph metadata for important landing pages.",
+      "On-page SEO"
+    );
+  }
+
+  const categories = {
+    performance: null,
+    seo: 100,
+    mobile: 100,
+    conversion: 100,
+    trust: 100
+  };
+
+  const weights = {
+    performance: 25,
+    seo: 25,
+    mobile: 20,
+    conversion: 20,
+    trust: 10
+  };
+
+  const deductions = {
+    critical: 35,
+    high: 20,
+    medium: 10,
+    low: 4
+  };
+
+  for (const issue of issues) {
+    const key = issue.category;
+    if (categories[key] !== null) {
+      categories[key] = Math.max(
+        0,
+        categories[key] - deductions[issue.severity]
+      );
+    }
+  }
+
+  const available = Object.keys(categories)
+    .filter(key => categories[key] !== null);
+
+  const weight = available.reduce(
+    (sum, key) => sum + weights[key],
+    0
+  );
+
+  const score = Math.round(
+    available.reduce(
+      (sum, key) => sum + categories[key] * weights[key],
+      0
+    ) / weight
+  );
+
+  return {
+    url: finalUrl,
+    score,
+    categoryScores: categories,
+    issues,
+    summary:
+      `The page scan inspected title and metadata, heading structure, image alt attributes, contact and booking signals, mobile viewport configuration, structured data and basic transport security. ${issues.length} potential opportunities were identified. Performance scoring was not included because PageSpeed data is not configured.`,
+    metrics: {
+      title,
+      description,
+      h1Count: h1.length,
+      h2Count: h2,
+      images: images.length,
+      imagesMissingAlt: missingAlt.length,
+      links: links.length,
+      forms,
+      phoneLinks: tel,
+      emailLinks: mailto,
+      whatsapp: wa,
+      booking,
+      https,
+      viewport,
+      canonical,
+      robots,
+      jsonld,
+      openGraph: og,
+      securityHeaders: {
+        hsts: headers.get("strict-transport-security") !== null,
+        csp: headers.get("content-security-policy") !== null,
+        xfo: headers.get("x-frame-options") !== null
+      }
+    }
+  };
+}
+
+async function addPageSpeed(report, env) {
+  if (!env.PAGESPEED_API_KEY) return report;
+
+  async function fetchStrategy(strategy) {
+    const url = new URL(
+      "https://www.googleapis.com/pagespeedonline/v5/runPagespeed"
+    );
+
+    url.searchParams.set("url", report.url);
+    url.searchParams.set("strategy", strategy);
+    url.searchParams.set("key", env.PAGESPEED_API_KEY);
+
+    for (const category of [
+      "performance",
+      "accessibility",
+      "best-practices",
+      "seo"
+    ]) {
+      url.searchParams.append("category", category);
+    }
+
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(20000)
+    });
+
+    if (!response.ok) return null;
+
+    const data = await response.json();
+    const lighthouse = data.lighthouseResult || {};
+    const categories = lighthouse.categories || {};
+    const audits = lighthouse.audits || {};
+
+    return {
+      performance: categories.performance?.score == null
+        ? null
+        : Math.round(categories.performance.score * 100),
+
+      accessibility: categories.accessibility?.score == null
+        ? null
+        : Math.round(categories.accessibility.score * 100),
+
+      bestPractices: categories["best-practices"]?.score == null
+        ? null
+        : Math.round(categories["best-practices"].score * 100),
+
+      seo: categories.seo?.score == null
+        ? null
+        : Math.round(categories.seo.score * 100),
+
+      lcp: audits["largest-contentful-paint"]?.displayValue || null,
+      cls: audits["cumulative-layout-shift"]?.displayValue || null,
+      fcp: audits["first-contentful-paint"]?.displayValue || null,
+      tbt: audits["total-blocking-time"]?.displayValue || null
+    };
+  }
+
+  try {
+    const [desktop, mobile] = await Promise.all([
+      fetchStrategy("desktop"),
+      fetchStrategy("mobile")
+    ]);
+
+    if (!desktop && !mobile) return report;
+
+    report.metrics.pageSpeed = {
+      desktop,
+      mobile,
+      performance: desktop?.performance ?? mobile?.performance ?? null,
+      mobilePerformance: mobile?.performance ?? null,
+      accessibility:
+        mobile?.accessibility ?? desktop?.accessibility ?? null,
+      bestPractices:
+        mobile?.bestPractices ?? desktop?.bestPractices ?? null,
+      seo: mobile?.seo ?? desktop?.seo ?? null,
+      lcp: mobile?.lcp ?? desktop?.lcp ?? null,
+      cls: mobile?.cls ?? desktop?.cls ?? null,
+      fcp: mobile?.fcp ?? desktop?.fcp ?? null,
+      tbt: mobile?.tbt ?? desktop?.tbt ?? null
+    };
+
+    if (desktop?.performance != null) {
+      report.categoryScores.performance = desktop.performance;
+    }
+
+    if (mobile?.performance != null) {
+      report.categoryScores.mobile = mobile.performance;
+    }
+
+    const weights = {
+      performance: 25,
+      seo: 25,
+      mobile: 20,
+      conversion: 20,
+      trust: 10
+    };
+
+    const scores = report.categoryScores;
+
+    const availableKeys = Object.keys(weights).filter(
+      key =>
+        scores[key] !== null &&
+        Number.isFinite(scores[key])
+    );
+
+    const totalWeight = availableKeys.reduce(
+      (sum, key) => sum + weights[key],
+      0
+    );
+
+    if (totalWeight > 0) {
+      report.score = Math.round(
+        availableKeys.reduce(
+          (sum, key) => sum + scores[key] * weights[key],
+          0
+        ) / totalWeight
+      );
+    }
+  } catch {
+    // Keep the HTML-based report if PageSpeed is unavailable or times out.
+  }
+
+  return report;
+}
+
+export default {
+  async fetch(request, env) {
+    const cors = getCorsHeaders(request, env);
+    const url = new URL(request.url);
+
+    if (request.method === "OPTIONS") {
+      if (!isAllowedOrigin(request, env)) {
+        return new Response(null, { status: 403 });
+      }
+      return new Response(null, {
+        status: 204,
+        headers: cors
+      });
+    }
+
+    if (
+      url.pathname === "/api/health" &&
+      request.method === "GET"
+    ) {
+      return json(
+        {
+          ok: true,
+          service: "GetSitePitch API",
+          version: "0.3.0"
+        },
+        200,
+        cors
+      );
+    }
+
+    if (url.pathname === "/api/workspace" && request.method === "GET") {
+      if (!isAllowedOrigin(request, env)) {
+        return json({ error: "This website origin is not allowed." }, 403, cors);
+      }
+      const auth = await authenticateSupabase(request, env);
+      if (!auth.ok) {
+        return json({ error: "Sign in again to load your workspace." }, auth.unavailable ? 503 : 401, cors);
+      }
+      try {
+        const accessToken = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+        const snapshot = await supabaseRpc(env, accessToken, "get_my_workspace_snapshot", { p_limit: 100 });
+        return json(snapshot || { scans: [], usage: { used: 0, limit: 3, remaining: 3, plan: "free" } }, 200, cors);
+      } catch {
+        return json({ error: "Unable to load saved scans right now. Please try again." }, 503, cors);
+      }
+    }
+
+    if (
+      url.pathname === "/api/scan" &&
+      request.method === "POST"
+    ) {
+      if (!isAllowedOrigin(request, env)) {
+        return json(
+          { error: "This website origin is not allowed." },
+          403,
+          cors
+        );
+      }
+
+      const auth = await authenticateSupabase(request, env);
+
+      if (!auth.ok) {
+        const message = auth.configurationError
+          ? "The scanning service is not configured for authenticated access."
+          : auth.unavailable
+            ? "Authentication service is temporarily unavailable. Please retry."
+            : "Sign in again to run a website scan.";
+
+        return json(
+          { error: message },
+          auth.unavailable || auth.configurationError ? 503 : 401,
+          cors
+        );
+      }
+
+      try {
+        const contentType = request.headers.get("Content-Type") || "";
+
+        if (!contentType.toLowerCase().includes("application/json")) {
+          return json(
+            { error: "Content-Type must be application/json." },
+            415,
+            cors
+          );
+        }
+
+        const contentLength = Number(
+          request.headers.get("Content-Length") || 0
+        );
+
+        if (contentLength > 8192) {
+          return json(
+            { error: "Request body is too large." },
+            413,
+            cors
+          );
+        }
+
+        let rawBody;
+        try {
+          rawBody = await readLimitedBody(request, 8192);
+        } catch (bodyError) {
+          if (bodyError.message === "REQUEST_BODY_TOO_LARGE") {
+            return json({ error: "Request body is too large." }, 413, cors);
+          }
+          throw bodyError;
+        }
+
+        let body;
+
+        try {
+          body = JSON.parse(rawBody);
+        } catch {
+          return json(
+            { error: "Request body must contain valid JSON." },
+            400,
+            cors
+          );
+        }
+
+        if (
+          !body ||
+          typeof body.url !== "string" ||
+          body.url.length === 0 ||
+          body.url.length > 2048
+        ) {
+          return json(
+            { error: "A valid website URL is required." },
+            400,
+            cors
+          );
+        }
+
+        const target = validateUrl(body.url);
+        const accessToken = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+
+        // Database-backed rate limiting is atomic per authenticated user.
+        const rateAllowed = await supabaseRpc(env, accessToken, "check_scan_rate_limit", {
+          p_max_requests: 10,
+          p_window_seconds: 60
+        });
+        if (rateAllowed !== true) {
+          return json({ error: "Too many scan requests. Please wait a minute and try again." }, 429, cors);
+        }
+
+        // Reject exhausted accounts before spending time or PageSpeed quota fetching a target.
+        const usageBeforeScan = await supabaseRpc(env, accessToken, "get_my_scan_usage", {});
+        if (Number(usageBeforeScan?.remaining ?? 0) <= 0) {
+          return json({ error: "You have reached the scan limit for your current plan. Upgrade your plan to continue.", usage: usageBeforeScan }, 429, cors);
+        }
+
+        const page = await fetchPublicPage(target);
+        let report = inspect(page.html, page.url, page.headers);
+        report.metrics.htmlTruncated = Boolean(page.truncated);
+        report.metrics.scanCompleteness = page.truncated ? "partial" : "complete";
+        report = await addPageSpeed(report, env);
+
+        // The SQL RPC enforces plan limits and writes the completed scan atomically.
+        const saved = await supabaseRpc(env, accessToken, "record_scan_report", {
+          p_url: page.url,
+          p_scanner_version: "0.3.0",
+          p_report: report
+        });
+
+        return json(
+          {
+            report,
+            scan: { id: saved?.scan_id || null },
+            usage: {
+              used: Number(saved?.used || 0),
+              limit: Number(saved?.limit || 3),
+              remaining: Number(saved?.remaining || 0),
+              plan: saved?.plan_code || "free"
+            },
+            scannerVersion: "0.3.0",
+            scannedAt: new Date().toISOString()
+          },
+          200,
+          cors
+        );
+      } catch (error) {
+        const internalMessage = String(error?.message || "");
+        const quotaExceeded = internalMessage.includes("SCAN_QUOTA_EXCEEDED");
+        const databaseFailure = internalMessage.startsWith("SUPABASE_RPC_FAILED") || internalMessage.includes("SUPABASE_CONFIGURATION_MISSING");
+        const message = quotaExceeded
+          ? "You have reached the scan limit for your current plan. Upgrade your plan to continue."
+          : databaseFailure
+            ? "The account service is temporarily unavailable. Please try again shortly."
+            : error?.name === "TimeoutError"
+              ? "The website took too long to respond."
+              : internalMessage === "AUTH_REQUIRED"
+                ? "Sign in again to run a website scan."
+                : internalMessage || "Unable to scan this website.";
+
+        const status = quotaExceeded ? 429 : databaseFailure ? 503 : error?.name === "TimeoutError" ? 504 : 400;
+
+        return json(
+          { error: message },
+          status,
+          cors
+        );
+      }
+    }
+
+    return json(
+      { error: "Not found" },
+      404,
+      cors
+    );
+  }
+};
