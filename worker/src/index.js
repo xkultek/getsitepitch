@@ -93,6 +93,31 @@ async function supabaseRpc(env, accessToken, functionName, args) {
   return data;
 }
 
+
+async function serviceRpc(env, functionName, args) {
+  const base=String(env.SUPABASE_URL||"").replace(/\/$/,"");
+  const key=env.SUPABASE_SERVICE_ROLE_KEY;
+  if(!base||!key) throw new Error("PAYMENT_BACKEND_NOT_CONFIGURED");
+  const response=await fetch(`${base}/rest/v1/rpc/${functionName}`,{
+    method:"POST",
+    headers:{"apikey":key,"Authorization":`Bearer ${key}`,"Content-Type":"application/json","Accept":"application/json"},
+    body:JSON.stringify(args),
+    signal:AbortSignal.timeout(10000)
+  });
+  const raw=await response.text();
+  if(!response.ok) throw new Error("PAYMENT_DATABASE_ERROR: "+raw.slice(0,200));
+  try{return raw?JSON.parse(raw):null;}catch{return null;}
+}
+async function hmacHex(secret,message) {
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const sig=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(message));
+  return [...new Uint8Array(sig)].map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+function safeEqual(a,b) {
+  if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;
+  let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;
+}
+
 async function readLimitedBody(request, maxBytes) {
   if (!request.body) return "";
   const reader = request.body.getReader();
@@ -803,6 +828,78 @@ export default {
         200,
         cors
       );
+    }
+
+
+    if(url.pathname==="/api/razorpay/order" && request.method==="POST") {
+      if(!isAllowedOrigin(request,env)) return json({error:"This website origin is not allowed."},403,cors);
+      const auth=await authenticateSupabase(request,env);
+      if(!auth.ok) return json({error:"Sign in before purchasing a plan."},401,cors);
+      if(!env.RAZORPAY_KEY_ID||!env.RAZORPAY_KEY_SECRET||!env.SUPABASE_SERVICE_ROLE_KEY)
+        return json({error:"Payments are not configured yet. Please contact support."},503,cors);
+      try {
+        const body=await request.json();
+        const plans={pro_inr:{amount:49900,currency:"INR",label:"GetSitePitch Pro — 30 days"},lifetime_inr:{amount:149900,currency:"INR",label:"GetSitePitch Lifetime — 100 scans"}};
+        const plan=plans[body?.plan_code];
+        if(!plan) return json({error:"Choose a valid plan."},400,cors);
+        const receipt="gsp_"+crypto.randomUUID().replace(/-/g,"").slice(0,24);
+        const credentials=btoa(env.RAZORPAY_KEY_ID+":"+env.RAZORPAY_KEY_SECRET);
+        const response=await fetch("https://api.razorpay.com/v1/orders",{
+          method:"POST",headers:{"Authorization":"Basic "+credentials,"Content-Type":"application/json"},
+          body:JSON.stringify({amount:plan.amount,currency:plan.currency,receipt,notes:{user_id:auth.user.id,plan_code:body.plan_code,product:"GetSitePitch"}}),
+          signal:AbortSignal.timeout(15000)
+        });
+        const order=await response.json().catch(()=>({}));
+        if(!response.ok||!order.id) return json({error:"Razorpay could not create the order. Please retry."},502,cors);
+        await serviceRpc(env,"create_pending_razorpay_payment",{p_user_id:auth.user.id,p_order_id:order.id,p_amount_minor:plan.amount,p_currency:plan.currency,p_plan_code:body.plan_code});
+        return json({key_id:env.RAZORPAY_KEY_ID,order_id:order.id,amount:plan.amount,currency:plan.currency,name:"GetSitePitch by XKULTEK",description:plan.label},200,cors);
+      } catch(error) {
+        return json({error:error.message==="PAYMENT_BACKEND_NOT_CONFIGURED"?"Payment backend is not fully configured.": "Unable to start checkout. Please try again."},503,cors);
+      }
+    }
+
+    if(url.pathname==="/api/razorpay/verify" && request.method==="POST") {
+      if(!isAllowedOrigin(request,env)) return json({error:"This website origin is not allowed."},403,cors);
+      const auth=await authenticateSupabase(request,env);
+      if(!auth.ok) return json({error:"Sign in again before confirming payment."},401,cors);
+      if(!env.RAZORPAY_KEY_SECRET||!env.SUPABASE_SERVICE_ROLE_KEY) return json({error:"Payment verification is not configured."},503,cors);
+      try {
+        const body=await request.json();
+        const orderId=String(body?.razorpay_order_id||"");
+        const paymentId=String(body?.razorpay_payment_id||"");
+        const signature=String(body?.razorpay_signature||"");
+        if(!orderId||!paymentId||!signature) return json({error:"Payment details are incomplete."},400,cors);
+        const expected=await hmacHex(env.RAZORPAY_KEY_SECRET,orderId+"|"+paymentId);
+        if(!safeEqual(expected,signature)) return json({error:"Payment signature could not be verified."},400,cors);
+        const activated=await serviceRpc(env,"activate_razorpay_payment",{p_user_id:auth.user.id,p_order_id:orderId,p_payment_id:paymentId});
+        return json({ok:true,activation:activated},200,cors);
+      } catch(error) {
+        return json({error:"Payment was received by checkout but could not be confirmed. Contact support with your Razorpay payment ID."},503,cors);
+      }
+    }
+
+    if(url.pathname==="/api/razorpay/webhook" && request.method==="POST") {
+      if(!env.RAZORPAY_WEBHOOK_SECRET||!env.SUPABASE_SERVICE_ROLE_KEY) return json({error:"Webhook is not configured."},503);
+      const raw=await request.text();
+      const signature=request.headers.get("X-Razorpay-Signature")||"";
+      const expected=await hmacHex(env.RAZORPAY_WEBHOOK_SECRET,raw);
+      if(!safeEqual(expected,signature)) return json({error:"Invalid webhook signature."},400);
+      try {
+        const event=JSON.parse(raw);
+        if(event.event==="payment.captured") {
+          const entity=event.payload?.payment?.entity||{};
+          if(entity.order_id&&entity.id) {
+            const base=String(env.SUPABASE_URL||"").replace(/\/$/,"");
+            const key=env.SUPABASE_SERVICE_ROLE_KEY;
+            const lookup=await fetch(base+"/rest/v1/payments?select=user_id&provider=eq.razorpay&provider_order_id=eq."+encodeURIComponent(entity.order_id),{headers:{"apikey":key,"Authorization":"Bearer "+key}});
+            const rows=await lookup.json();
+            if(rows?.[0]?.user_id) await serviceRpc(env,"activate_razorpay_payment",{p_user_id:rows[0].user_id,p_order_id:entity.order_id,p_payment_id:entity.id});
+          }
+        }
+        return json({ok:true},200);
+      } catch {
+        return json({error:"Webhook processing failed."},500);
+      }
     }
 
     if (url.pathname === "/api/workspace" && request.method === "GET") {
