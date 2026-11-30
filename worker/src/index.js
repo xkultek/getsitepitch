@@ -865,6 +865,16 @@ export default {
         if(!orderId||!paymentId||!signature) return json({error:"Payment details are incomplete."},400,cors);
         const expected=await hmacHex(env.RAZORPAY_KEY_SECRET,orderId+"|"+paymentId);
         if(!safeEqual(expected,signature)) return json({error:"Payment signature could not be verified."},400,cors);
+        const credentials=btoa(env.RAZORPAY_KEY_ID+":"+env.RAZORPAY_KEY_SECRET);
+        const paymentResponse=await fetch("https://api.razorpay.com/v1/payments/"+encodeURIComponent(paymentId),{
+          headers:{"Authorization":"Basic "+credentials},signal:AbortSignal.timeout(12000)
+        });
+        const payment=await paymentResponse.json().catch(()=>({}));
+        const allowedAmounts=new Set([49900,149900]);
+        if(!paymentResponse.ok||payment.status!=="captured"||payment.order_id!==orderId||
+          payment.currency!=="INR"||!allowedAmounts.has(Number(payment.amount))) {
+          return json({error:"Razorpay has not confirmed a captured payment for this order yet."},409,cors);
+        }
         const activated=await serviceRpc(env,"activate_razorpay_payment",{p_user_id:auth.user.id,p_order_id:orderId,p_payment_id:paymentId});
         return json({ok:true,activation:activated},200,cors);
       } catch(error) {
