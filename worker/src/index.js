@@ -473,18 +473,6 @@ function inspect(html, finalUrl, headers) {
     );
   }
 
-  if (h1.length > 1) {
-    add(
-      "Multiple H1 headings",
-      "seo",
-      "medium",
-      `${h1.length} H1 elements detected.`,
-      "Multiple H1s are not automatically an error, but may indicate unclear content hierarchy.",
-      "Review the heading structure and make the primary page topic clear.",
-      "On-page SEO"
-    );
-  }
-
   if (missingAlt.length) {
     add(
       "Images missing alt attributes",
@@ -529,30 +517,6 @@ function inspect(html, finalUrl, headers) {
       "No HTML form, telephone link, email link, WhatsApp link or common CTA text was detected.",
       "Visitors may have difficulty finding a direct way to contact the business.",
       "Add a prominent contact or enquiry action with a clear next step.",
-      "Conversion optimization"
-    );
-  }
-
-  if (!forms) {
-    add(
-      "No HTML form detected",
-      "conversion",
-      "medium",
-      "No <form> element was found in the retrieved HTML.",
-      "A form can provide a direct enquiry path without requiring visitors to switch apps.",
-      "Consider a short enquiry form if lead capture is important to this business.",
-      "Contact form development"
-    );
-  }
-
-  if (!booking) {
-    add(
-      "Booking or appointment language not detected",
-      "conversion",
-      "low",
-      "No common booking or appointment phrases were detected in page HTML.",
-      "For businesses that accept bookings, a clear booking path may reduce friction.",
-      "If the business accepts appointments or reservations, make the booking action easy to find.",
       "Conversion optimization"
     );
   }
