@@ -185,8 +185,40 @@
   $('api-url')&&( $('api-url').value=WORKER_URL, $('api-url').disabled=true );
   $('save-api')?.addEventListener('click',()=>{toast('The API endpoint is managed by this release.');});
   $('clear-data')?.addEventListener('click',()=>{if(confirm('Clear locally saved proposals and branding on this device?')){localStorage.removeItem('gsp_proposals');localStorage.removeItem('gsp_branding');renderProposals();toast('Local proposal and branding data cleared.');}});
-  $('pro-interest')?.addEventListener('click',()=>toast('Paid checkout is not enabled yet. No payment has been taken.'));
-  $('lifetime-interest')?.addEventListener('click',()=>toast('Paid checkout is not enabled yet. No payment has been taken.'));
+  async function buyPlan(planCode) {
+    try {
+      if(!session?.user) throw new Error('Sign in before purchasing a plan.');
+      if(!window.Razorpay) {
+        await new Promise((resolve,reject)=>{
+          const script=document.createElement('script');script.src='https://checkout.razorpay.com/v1/checkout.js';
+          script.onload=resolve;script.onerror=()=>reject(new Error('Unable to load secure checkout. Check your connection.'));
+          document.head.appendChild(script);
+        });
+      }
+      const order=await api('/api/razorpay/order',{method:'POST',body:JSON.stringify({plan_code:planCode})});
+      const checkout=new window.Razorpay({
+        key:order.key_id,amount:order.amount,currency:order.currency,name:order.name,
+        description:order.description,order_id:order.order_id,
+        prefill:{email:session.user.email||''},
+        theme:{color:'#ff762e'},
+        modal:{ondismiss:()=>toast('Checkout closed. No plan was activated.')},
+        handler:async response=>{
+          try {
+            await api('/api/razorpay/verify',{method:'POST',body:JSON.stringify(response)});
+            toast('Payment verified. Your plan is now active.');
+            await refreshWorkspace();
+            navigate('dashboard');
+          } catch(error) {
+            toast(error.message||'Payment confirmation is pending. Contact support with your payment ID.');
+          }
+        }
+      });
+      checkout.on('payment.failed',response=>toast(response.error?.description||'Payment failed. No plan was activated.'));
+      checkout.open();
+    } catch(error) { toast(error.message||'Unable to start payment.'); }
+  }
+  $('pro-interest')?.addEventListener('click',()=>buyPlan('pro_inr'));
+  $('lifetime-interest')?.addEventListener('click',()=>buyPlan('lifetime_inr'));
   async function init(){
     if(!supabase){setAuthMode('signin');setSignedIn(false);authMessage('Supabase client unavailable. Check your connection and refresh.',true);return;}
     const {data}=await supabase.auth.getSession();session=data.session;
