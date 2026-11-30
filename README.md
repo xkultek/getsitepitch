@@ -11,6 +11,7 @@ GetSitePitch is a static website intelligence workspace with a Supabase-authenti
 - `worker/src/index.js` — Cloudflare Worker API.
 - `worker/wrangler.toml` — Worker deployment configuration.
 - `database/schema.sql` — Supabase schema and policies.
+- `database/razorpay-migration.sql` — secure Razorpay billing tables/functions.
 - `tests/worker-smoke.mjs` — Worker smoke tests.
 
 ## Deploy
@@ -28,4 +29,4 @@ Run `node --check assets/js/app.js`, `node --check worker/src/index.js`, and `no
 
 ## Important limitations
 
-Payment checkout and subscription activation are not implemented. Do not accept payments or advertise paid plans as purchasable. PageSpeed is optional and requires a Worker secret. Website scanning inspects fetched HTML and is not a full browser-rendered audit. Review the security notes before operating a public scanning service.
+Razorpay Orders checkout and server-side payment verification are implemented but remain inactive until the SQL migration and Worker secrets/webhook are configured. Pro purchases grant 30 days and require manual renewal; Lifetime grants 100 scans. PageSpeed is optional and requires a Worker secret. Website scanning inspects fetched HTML and is not a full browser-rendered audit. Review the security notes before operating a public scanning service.
