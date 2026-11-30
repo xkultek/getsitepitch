@@ -99,7 +99,7 @@
     try {const parsed=new URL(/^https?:\/\//i.test(url)?url:'https://'+url);if(!['http:','https:'].includes(parsed.protocol))throw new Error('Only HTTP and HTTPS websites are supported.');url=parsed.href;}
     catch(e){$('scan-error').textContent=e.message||'Enter a valid website URL.';show('scan-error',true);return;}
     show('scan-error',false);show('scan-progress',true);$('scan-submit')&&($('scan-submit').disabled=true);
-    try {const data=await api('/api/scan',{method:'POST',body:JSON.stringify({url})});currentReport=data.report;setUsage(data.usage);renderReport(data.report);navigate('report');await refreshWorkspace();}
+    try {const data=await api('/api/scan',{method:'POST',body:JSON.stringify({url})});currentReport={...data.report,scannedAt:data.scannedAt,scannerVersion:data.scannerVersion};setUsage(data.usage);renderReport(currentReport);navigate('report');await refreshWorkspace();}
     catch(e){$('scan-error').textContent=e.message;show('scan-error',true);toast(e.message);}
     finally{show('scan-progress',false);$('scan-submit')&&($('scan-submit').disabled=false);}
   }
@@ -113,7 +113,7 @@
     issues.forEach(i=>{const s=String(i.severity||'low').toLowerCase();if(counts[s]!==undefined)counts[s]++;});
     const score=Number.isFinite(Number(r.score))?Math.max(0,Math.min(100,Number(r.score))):null;
     const scoreLabel=score===null?'Not scored':score>=90?'Strong':score>=75?'Good':score>=55?'Needs improvement':'Priority attention';
-    const date=new Date().toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    const date=new Date(r.scannedAt||r.createdAt||Date.now()).toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
     const categoryNames={performance:'Performance',seo:'SEO',mobile:'Mobile experience',conversion:'Lead conversion',trust:'Trust & security'};
     const categoryCards=Object.entries(categoryNames).map(([key,label])=>{
       const value=cats[key];
@@ -154,7 +154,7 @@
     const completeness=metrics.scanCompleteness==='partial'?'Partial HTML response':'HTML response inspected';
     $('report-content').innerHTML=
       '<div class="audit-report">'+
-      '<header class="audit-cover"><div class="audit-brand"><span class="brand-mark">G</span><span>Get<span class="orange">SitePitch</span><small>BY XKULTEK · WEBSITE INTELLIGENCE</small></span></div><div class="audit-cover-tag">WEBSITE AUDIT REPORT</div><h1>Website health<br><span class="orange">assessment.</span></h1><p class="audit-url">'+safe(r.url)+'</p><div class="audit-cover-meta"><span>Generated '+safe(date)+'</span><span>'+safe(completeness)+'</span><span>Scanner v'+safe(r.scannerVersion||'0.3.0')+'</span></div></header>'+
+      '<header class="audit-cover"><div class="audit-brand"><span class="brand-mark">G</span><span>Get<span class="orange">SitePitch</span><small>BY XKULTEK · WEBSITE INTELLIGENCE</small></span></div><div class="audit-cover-tag">WEBSITE AUDIT REPORT</div><h1>Website health<br><span class="orange">assessment.</span></h1><p class="audit-url">'+safe(r.url)+'</p><div class="audit-cover-meta"><span>Generated '+safe(date)+'</span><span>'+safe(completeness)+'</span><span>Scanner v'+safe(r.scannerVersion||'0.4.0')+'</span></div></header>'+
       '<div class="audit-toolbar no-print"><button class="btn btn-primary" id="report-proposal">Build a proposal from findings →</button><button class="btn btn-outline" id="report-print">Export / Print PDF</button></div>'+
       '<section class="audit-executive"><div class="audit-score-large"><span>WEBSITE HEALTH SCORE</span><strong>'+(score===null?'—':score)+'</strong><small>/ 100 · '+scoreLabel+'</small></div><div class="audit-executive-copy"><span class="audit-label">EXECUTIVE SUMMARY</span><h2>'+(issues.length?issues.length+' improvement opportunities identified':'No issues detected in inspected signals')+'</h2><p>'+safe(r.summary||'The scan reviewed publicly available HTML signals for this page.')+'</p><p class="audit-caveat">This score reflects only the checks listed in this report. It is not a Google ranking, conversion forecast, security certification or full-site audit.</p></div></section>'+
       '<section class="audit-section"><div class="audit-section-heading"><span>01 · SCORECARD</span><h2>How the website performed</h2><p>Unavailable checks are shown as not measured rather than treated as passing.</p></div><div class="audit-score-grid">'+categoryCards+'</div></section>'+
