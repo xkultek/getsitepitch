@@ -39,6 +39,12 @@
     if($('usage-text')) $('usage-text').textContent=used+' of '+limit+' scans used';
     if($('stat-scans')) $('stat-scans').textContent=used;
     if($('stat-credits')) $('stat-credits').textContent=usage.remaining ?? Math.max(0,limit-used);
+    const plan=String(usage.plan||'free').toLowerCase();
+    const planLabel=plan==='pro_inr'?'PRO':plan==='lifetime_inr'?'LIFETIME':'FREE';
+    const planTop=document.querySelector('.plan-top span:first-child');
+    if(planTop) planTop.textContent=planLabel+' PLAN';
+    const planPill=document.querySelector('.plan-top .pill');
+    if(planPill) planPill.textContent=plan==='pro_inr'?'30 scans / 30 days':plan==='lifetime_inr'?'100 lifetime scans':'3 scans / month';
   }
   async function refreshWorkspace() {
     try { const data=await api('/api/workspace'); scans=Array.isArray(data.scans)?data.scans:[]; renderScans(); setUsage(data.usage||{}); }
