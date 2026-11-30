@@ -25,7 +25,7 @@
     $('auth-switch').textContent=mode==='signup'?'Sign in':'Create account';
     authMessage('');
   }
-  function setSignedIn(isIn) { show('auth-screen',!isIn); document.querySelector('.app-shell')?.classList.toggle('hidden',!isIn); }
+  function setSignedIn(isIn) { document.body.classList.toggle('authenticated', Boolean(isIn)); show('auth-screen',!isIn); document.querySelector('.app-shell')?.classList.toggle('hidden',!isIn); }
   async function api(path, options={}) {
     if(!session?.access_token) throw new Error('Please sign in again.');
     const response=await fetch(WORKER_URL+path,{...options,headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token,...(options.headers||{})}});
