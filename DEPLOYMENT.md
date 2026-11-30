@@ -3,9 +3,9 @@
 ## Supabase
 
 1. Back up the database.
-2. Review and run `database/schema.sql` in the Supabase SQL Editor.
+2. If the base schema is already installed, run only `database/razorpay-migration.sql` in the Supabase SQL Editor. If not, run `database/schema.sql` first, then the Razorpay migration.
 3. Enable email/password authentication.
-4. Set the Supabase Site URL and allowed redirect URLs to the deployed frontend origin and `/app.html`.
+4. Set the Supabase Site URL and allowed redirect URLs to `https://getsitepitch.pages.dev` and `https://getsitepitch.pages.dev/app.html`.
 5. Never expose a service-role key in frontend code.
 
 ## Cloudflare Worker
@@ -19,7 +19,19 @@ npx wrangler deploy
 
 The expected API origin is `https://sitepitch-api.getsitepitch.workers.dev`. Health endpoint: `/api/health`.
 
-Add the exact production frontend origin to `ALLOWED_ORIGINS` in `worker/wrangler.toml` before deploying if it differs from the configured Pages/Netlify origins. Optional PageSpeed support requires `npx wrangler secret put PAGESPEED_API_KEY`.
+Add the exact production frontend origin to `ALLOWED_ORIGINS` in `worker/wrangler.toml` before deploying if it differs from the configured Pages/Netlify origins. Configure these secrets from `worker/` (never commit them):
+
+```sh
+npx wrangler secret put RAZORPAY_KEY_ID
+npx wrangler secret put RAZORPAY_KEY_SECRET
+npx wrangler secret put RAZORPAY_WEBHOOK_SECRET
+npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+npx wrangler secret put PAGESPEED_API_KEY
+```
+
+`SUPABASE_SERVICE_ROLE_KEY` is the Supabase project service-role secret and must remain Worker-only. The PageSpeed key is optional; without it, performance is explicitly shown as unmeasured.
+
+In the Razorpay Dashboard, create a webhook pointing to `https://sitepitch-api.getsitepitch.workers.dev/api/razorpay/webhook`, set the same webhook secret you configured above, and subscribe to `payment.captured`. The frontend origin must be `https://getsitepitch.pages.dev` in `ALLOWED_ORIGINS`.
 
 ## Frontend
 
@@ -34,6 +46,6 @@ Deploy the repository root as a static site. No build command is required. For C
 - Confirm scan persistence and quotas against the live Supabase schema.
 - Test that one account cannot access another account's data.
 
-## Billing boundary
+## Billing behaviour and limitations
 
-Razorpay checkout, order creation, signature verification, webhook processing and paid-plan activation are not implemented. Keep payment collection disabled.
+Razorpay Orders checkout is implemented for one-time purchases: Pro is ₹499 for 30 days (manual renewal; no automatic recurring charge), and Lifetime is ₹1,499 for 100 scans. The Worker creates orders, verifies checkout signatures server-side, and processes signed `payment.captured` webhooks. Paid access is activated only by the server-side database function. Do not launch payments until the SQL migration is applied and all four Razorpay/Supabase Worker secrets plus the Razorpay webhook are configured and tested in Razorpay test mode. Use live keys only after successful test-mode verification.
