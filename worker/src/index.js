@@ -817,7 +817,7 @@ export default {
         {
           ok: true,
           service: "GetSitePitch API",
-          version: "0.3.0"
+          version: "0.4.0"
         },
         200,
         cors
@@ -1026,7 +1026,7 @@ export default {
         // The SQL RPC enforces plan limits and writes the completed scan atomically.
         const saved = await supabaseRpc(env, accessToken, "record_scan_report", {
           p_url: page.url,
-          p_scanner_version: "0.3.0",
+          p_scanner_version: "0.4.0",
           p_report: report
         });
 
@@ -1040,7 +1040,7 @@ export default {
               remaining: Number(saved?.remaining || 0),
               plan: saved?.plan_code || "free"
             },
-            scannerVersion: "0.3.0",
+            scannerVersion: "0.4.0",
             scannedAt: new Date().toISOString()
           },
           200,
