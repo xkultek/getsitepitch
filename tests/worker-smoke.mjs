@@ -44,7 +44,7 @@ globalThis.fetch = async (input, init = {}) => {
   const body = await res.json();
   assert.equal(res.status, 200);
   assert.equal(body.ok, true);
-  assert.equal(body.version, '0.3.0');
+  assert.equal(body.version, '0.4.0');
   assert.equal(res.headers.get('access-control-allow-origin'), ORIGIN);
 }
 
