@@ -1,51 +1,31 @@
-# GetSitePitch — XKULTEK Digital Studio
+# GetSitePitch — XKULTEK
 
-GetSitePitch is a static frontend plus a Cloudflare Worker API and Supabase database. This bundle contains the reviewed source files and the first security/entitlement hardening pass.
+GetSitePitch is a static website intelligence workspace with a Supabase-authenticated Cloudflare Worker API.
 
-## Project layout
+## Repository layout
 
-- `frontend/index.html` — public marketing site.
-- `frontend/app.html` — authenticated workspace (Supabase email/password sign-in, registration and password reset).
-- `frontend/assets/js/app.js` — workspace application logic.
-- `frontend/assets/css/` — marketing and workspace styles.
-- `worker/src/index.js` — authenticated website scanner API.
-- `worker/wrangler.toml` — Cloudflare Worker configuration.
-- `database/schema.sql` — tables, RLS, signup provisioning, database-backed scan rate limits and atomic scan quota enforcement.
+- `index.html` — public landing page.
+- `app.html` — authenticated workspace shell.
+- `assets/css/landing.css` — landing page styles.
+- `assets/js/app.js` — workspace authentication, navigation, scans, reports and proposal editor.
+- `worker/src/index.js` — Cloudflare Worker API.
+- `worker/wrangler.toml` — Worker deployment configuration.
+- `database/schema.sql` — Supabase schema and policies.
+- `tests/worker-smoke.mjs` — Worker smoke tests.
 
-## Before deployment
+## Deploy
 
-1. Back up the existing Supabase database.
-2. Review and run `database/schema.sql` in the Supabase SQL Editor. It creates/updates policies and functions; test it in a non-production project first if you have existing customer data.
-3. In Supabase Auth, enable email/password and configure the Site URL plus redirect URLs for your actual Pages/custom domain.
-4. In `worker/wrangler.toml`, set `ALLOWED_ORIGINS` to the exact frontend origin(s) you use. Add your final custom domain when it is live. The frontend uses `https://sitepitch-api.getsitepitch.workers.dev` by default.
-5. Deploy the Worker from the `worker/` directory: `npx wrangler deploy`.
-6. Optional: run `npx wrangler secret put PAGESPEED_API_KEY` from `worker/` to enable PageSpeed.
-7. Deploy the contents of `frontend/` to Cloudflare Pages (or your existing static host). The app defaults to `https://sitepitch-api.getsitepitch.workers.dev`.
+1. Back up the Supabase project and review/run `database/schema.sql` in its SQL editor.
+2. Configure Supabase Auth email/password and the production Site URL plus redirect URLs.
+3. From `worker/`, run `npx wrangler login` and `npx wrangler deploy`.
+4. Deploy the repository root to Cloudflare Pages with no build command and output directory `/` (or connect the repository root as the project root). The root contains `index.html`, `app.html`, and `assets/`.
+5. Ensure the deployed frontend origin is included in Worker `ALLOWED_ORIGINS`.
+6. Open `/api/health` on the Worker and verify `ok: true`.
 
-## Scan security and entitlements
+## Local checks
 
-- The scan endpoint requires a valid Supabase access token.
-- Scan rate limiting is enforced in PostgreSQL per authenticated user (10 requests per 60-second window).
-- Monthly scan quotas are checked and completed scans are persisted atomically in PostgreSQL. Free plan defaults to 3 scans/month; Pro is 30/month; Lifetime is 100 scans from its subscription start.
-- Completed scans and quota snapshots are stored in Supabase. Proposals and branding are synchronized through Supabase tables with a browser-local fallback; scan entitlements are never trusted to localStorage.
-- Worker validates URL schemes, credentials, ports, private/reserved host patterns and every redirect, and bounds request and fetched HTML sizes.
+Run `node --check assets/js/app.js`, `node --check worker/src/index.js`, and `node tests/worker-smoke.mjs`.
 
-## Important limitations — do not accept payments yet
+## Important limitations
 
-Razorpay checkout, payment signature verification, webhook processing, subscription activation, and a complete admin console are **not enabled** in this bundle. Proposal and branding cloud sync are supported by the authenticated Supabase client and RLS policies in the supplied schema. Do not advertise paid plans as purchasable or accept customer payments until the Razorpay server endpoints and webhook secret are configured and tested. No Razorpay key or webhook secret was provided in the source files, so none has been fabricated.
-
-The scanner cannot pin DNS resolution to a validated IP address using the standard Worker `fetch` API. The code blocks private IP literals and common private/reserved hostnames and revalidates redirects, but this is not a complete DNS-rebinding/egress-isolation guarantee. For high-assurance production scanning, put outbound fetch behind an egress proxy with DNS/IP allowlisting.
-
-## Local preview
-
-Serve `frontend/` using a static server. For example:
-
-```bash
-cd frontend
-python -m http.server 8080
-```
-
-Open `http://localhost:8080`. Add `http://localhost:8080` to `ALLOWED_ORIGINS` only for local development; do not leave development origins in production.
-
-
-See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the exact Cloudflare Pages settings, Worker commands and launch smoke test.
+Payment checkout and subscription activation are not implemented. Do not accept payments or advertise paid plans as purchasable. PageSpeed is optional and requires a Worker secret. Website scanning inspects fetched HTML and is not a full browser-rendered audit. Review the security notes before operating a public scanning service.
