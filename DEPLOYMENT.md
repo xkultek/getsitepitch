@@ -23,7 +23,7 @@ Add the exact production frontend origin to `ALLOWED_ORIGINS` in `worker/wrangle
 
 ## Frontend
 
-Deploy the repository root as a static site. No build command is required. The published root must contain `index.html`, `app.html`, and `assets/`.
+Deploy the repository root as a static site. No build command is required. For Cloudflare Pages, use the repository root as the project root, no build command, and `.` as the build output directory. For Netlify, use the repository root as the base directory and `.` as the publish directory. The published root must contain `index.html`, `app.html`, and `assets/`.
 
 ## Launch verification
 
