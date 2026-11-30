@@ -100,10 +100,66 @@
   $('scan-form')?.addEventListener('submit',e=>{e.preventDefault();runScan();});
   $('quick-scan-form')?.addEventListener('submit',e=>{e.preventDefault();$('scan-url').value=$('quick-url').value;navigate('scan');runScan($('quick-url').value);});
   function renderReport(r) {
-    const issues=(r.issues||[]).map(i=>'<div class="issue"><div class="issue-head"><b>'+safe(i.title)+'</b><span class="severity '+safe(i.severity)+'">'+safe(i.severity)+'</span></div><p>'+safe(i.impact||i.description||'')+'</p><div class="evidence">'+safe(i.evidence||'Evidence recorded during the page scan.')+'</div><p class="recommendation">'+safe(i.recommendation||'Review and improve this area.')+'</p></div>').join('');
+    const issues=Array.isArray(r.issues)?r.issues:[];
     const cats=r.categoryScores||{};
-    $('report-content').innerHTML='<div class="report-top"><div><div class="eyebrow">WEBSITE OPPORTUNITY REPORT</div><h1>Scan <span class="orange">complete.</span></h1><div class="report-domain">'+safe(r.url)+'</div></div><div class="report-actions"><button class="btn btn-primary" id="report-proposal">Create proposal →</button><button class="btn btn-outline" onclick="window.print()">Print report</button></div></div><div class="report-hero"><div class="score-panel"><small>OPPORTUNITY SCORE</small><div class="score-ring" style="--score:'+Math.max(0,Math.min(100,Number(r.score)||0))+'%"><strong>'+safe(r.score)+'</strong></div><small>Prioritization indicator</small></div><div class="report-summary"><h3>Summary</h3><p>'+safe(r.summary||'Scan completed.')+'</p></div></div><div class="category-grid">'+Object.entries(cats).map(([k,v])=>'<div class="category-card"><small>'+safe(k.toUpperCase())+'</small><b>'+(v==null?'N/A':safe(v))+'</b></div>').join('')+'</div><div class="report-section"><h3>Detected opportunities ('+(r.issues||[]).length+')</h3>'+(issues||'<p class="muted">No issues were detected in the inspected signals.</p>')+'</div>';
+    const metrics=r.metrics||{};
+    const counts={critical:0,high:0,medium:0,low:0};
+    issues.forEach(i=>{const s=String(i.severity||'low').toLowerCase();if(counts[s]!==undefined)counts[s]++;});
+    const score=Number.isFinite(Number(r.score))?Math.max(0,Math.min(100,Number(r.score))):null;
+    const scoreLabel=score===null?'Not scored':score>=90?'Strong':score>=75?'Good':score>=55?'Needs improvement':'Priority attention';
+    const date=new Date().toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+    const categoryNames={performance:'Performance',seo:'SEO',mobile:'Mobile experience',conversion:'Lead conversion',trust:'Trust & security'};
+    const categoryCards=Object.entries(categoryNames).map(([key,label])=>{
+      const value=cats[key];
+      const note=value==null?'Not measured in this scan':value>=90?'Strong signal':value>=70?'Room to improve':'Needs attention';
+      return '<article class="audit-score-card"><span>'+safe(label)+'</span><strong>'+(value==null?'—':safe(value)+'/100')+'</strong><small>'+note+'</small></article>';
+    }).join('');
+    const findingCards=issues.map((i,index)=>{
+      const severity=String(i.severity||'low').toLowerCase();
+      const evidence=i.evidence||'No additional raw evidence was returned for this finding.';
+      const explanation=i.explanation||i.impact||i.description||'This signal may affect how visitors or search engines understand and use this page.';
+      const recommendation=i.recommendation||'Review this area and validate the change after implementation.';
+      const service=i.service||i.recommended_service||'Website improvement';
+      return '<article class="audit-finding"><div class="audit-finding-top"><div><span class="audit-index">FINDING '+String(index+1).padStart(2,'0')+'</span><h3>'+safe(i.title||'Website improvement opportunity')+'</h3></div><span class="severity '+safe(severity)+'">'+safe(severity)+'</span></div><div class="audit-finding-grid"><div><span class="audit-label">WHAT WE FOUND</span><p>'+safe(explanation)+'</p></div><div><span class="audit-label">EVIDENCE</span><pre>'+safe(evidence)+'</pre></div></div><div class="audit-recommendation"><span class="audit-label">RECOMMENDED FIX</span><p>'+safe(recommendation)+'</p><small>Potential service: '+safe(service)+'</small></div></article>';
+    }).join('');
+    const priority=issues.slice().sort((a,b)=>({critical:0,high:1,medium:2,low:3}[String(a.severity||'low').toLowerCase()]??4)-({critical:0,high:1,medium:2,low:3}[String(b.severity||'low').toLowerCase()]??4));
+    const actionPlan=priority.slice(0,6).map((i,n)=>'<li><b>'+safe(i.title||'Improvement')+'</b><span>'+safe(i.recommendation||i.explanation||'Review this item.')+'</span></li>').join('');
+    const pageSpeed=metrics.pageSpeed||null;
+    const metricRows=[
+      ['Page title',metrics.title||'Not detected'],
+      ['Meta description',metrics.description||'Not detected'],
+      ['H1 headings',metrics.h1Count??'—'],
+      ['H2 headings',metrics.h2Count??'—'],
+      ['Images inspected',metrics.images??'—'],
+      ['Images missing alt',metrics.imagesMissingAlt??'—'],
+      ['Links detected',metrics.links??'—'],
+      ['HTML forms',metrics.forms??'—'],
+      ['Phone links',metrics.phoneLinks??'—'],
+      ['Email links',metrics.emailLinks??'—'],
+      ['WhatsApp detected',metrics.whatsapp?'Yes':'No'],
+      ['HTTPS',metrics.https?'Enabled':'Not detected'],
+      ['Viewport tag',metrics.viewport?'Present':'Not detected'],
+      ['Canonical tag',metrics.canonical?'Present':'Not detected'],
+      ['Structured data',metrics.jsonld?'Present':'Not detected'],
+      ['Open Graph title',metrics.openGraph?'Present':'Not detected']
+    ];
+    const metricTable=metricRows.map(([k,v])=>'<tr><th>'+safe(k)+'</th><td>'+safe(v)+'</td></tr>').join('');
+    const pageSpeedHtml=pageSpeed?'<div class="audit-section"><div class="audit-section-heading"><span>LIGHTHOUSE PERFORMANCE</span><h2>Performance snapshot</h2><p>Google PageSpeed Insights data returned for this scan.</p></div><div class="audit-score-grid">'+[['Desktop',pageSpeed.desktop?.performance],['Mobile',pageSpeed.mobile?.performance],['Accessibility',pageSpeed.accessibility],['Best practices',pageSpeed.bestPractices],['SEO',pageSpeed.seo]].map(([k,v])=>'<div class="audit-score-card"><span>'+k+'</span><strong>'+(v==null?'—':v+'/100')+'</strong></div>').join('')+'</div><p class="audit-footnote">Core Web Vitals: LCP '+safe(pageSpeed.lcp||'Unavailable')+' · FCP '+safe(pageSpeed.fcp||'Unavailable')+' · CLS '+safe(pageSpeed.cls||'Unavailable')+' · TBT '+safe(pageSpeed.tbt||'Unavailable')+'</p></div>':'<div class="audit-notice"><b>Performance was not measured.</b><p>PageSpeed Insights is not configured for this deployment. No performance score is assumed or included in the overall health calculation.</p></div>';
+    const completeness=metrics.scanCompleteness==='partial'?'Partial HTML response':'HTML response inspected';
+    $('report-content').innerHTML=
+      '<div class="audit-report">'+
+      '<header class="audit-cover"><div class="audit-brand"><span class="brand-mark">G</span><span>Get<span class="orange">SitePitch</span><small>BY XKULTEK · WEBSITE INTELLIGENCE</small></span></div><div class="audit-cover-tag">WEBSITE AUDIT REPORT</div><h1>Website health<br><span class="orange">assessment.</span></h1><p class="audit-url">'+safe(r.url)+'</p><div class="audit-cover-meta"><span>Generated '+safe(date)+'</span><span>'+safe(completeness)+'</span><span>Scanner v'+safe(r.scannerVersion||'0.3.0')+'</span></div></header>'+
+      '<div class="audit-toolbar no-print"><button class="btn btn-primary" id="report-proposal">Build a proposal from findings →</button><button class="btn btn-outline" id="report-print">Export / Print PDF</button></div>'+
+      '<section class="audit-executive"><div class="audit-score-large"><span>WEBSITE HEALTH SCORE</span><strong>'+(score===null?'—':score)+'</strong><small>/ 100 · '+scoreLabel+'</small></div><div class="audit-executive-copy"><span class="audit-label">EXECUTIVE SUMMARY</span><h2>'+(issues.length?issues.length+' improvement opportunities identified':'No issues detected in inspected signals')+'</h2><p>'+safe(r.summary||'The scan reviewed publicly available HTML signals for this page.')+'</p><p class="audit-caveat">This score reflects only the checks listed in this report. It is not a Google ranking, conversion forecast, security certification or full-site audit.</p></div></section>'+
+      '<section class="audit-section"><div class="audit-section-heading"><span>01 · SCORECARD</span><h2>How the website performed</h2><p>Unavailable checks are shown as not measured rather than treated as passing.</p></div><div class="audit-score-grid">'+categoryCards+'</div></section>'+
+      '<section class="audit-section"><div class="audit-section-heading"><span>02 · PRIORITY OVERVIEW</span><h2>Issues requiring attention</h2></div><div class="audit-count-grid"><div><b>'+issues.length+'</b><span>Total findings</span></div><div class="critical"><b>'+counts.critical+'</b><span>Critical</span></div><div class="high"><b>'+counts.high+'</b><span>High</span></div><div class="medium"><b>'+counts.medium+'</b><span>Medium</span></div><div class="low"><b>'+counts.low+'</b><span>Low</span></div></div></section>'+
+      '<section class="audit-section"><div class="audit-section-heading"><span>03 · RECOMMENDED ROADMAP</span><h2>What to fix first</h2><p>Prioritized by severity. Confirm business relevance before implementation.</p></div>'+(actionPlan?'<ol class="audit-action-plan">'+actionPlan+'</ol>':'<p>No action items were generated from the inspected signals.</p>')+'</section>'+
+      '<section class="audit-section"><div class="audit-section-heading"><span>04 · FINDINGS & EVIDENCE</span><h2>Detailed audit findings</h2><p>Each item includes the observed signal, why it matters and a practical recommendation.</p></div>'+(findingCards||'<div class="audit-notice">No issues were detected in the checks performed. This does not guarantee the website has no issues outside the scan scope.</div>')+'</section>'+
+      '<section class="audit-section"><div class="audit-section-heading"><span>05 · TECHNICAL SNAPSHOT</span><h2>Signals inspected</h2><p>Values below are extracted from the fetched page HTML and response headers.</p></div><div class="audit-metrics-wrap"><table class="audit-metrics">'+metricTable+'</table></div></section>'+
+      pageSpeedHtml+
+      '<footer class="audit-footer"><b>GetSitePitch <span class="orange">by XKULTEK</span></b><p>Prepared from publicly accessible page data. This report is an automated first-pass assessment, not a substitute for manual QA, analytics review, a full crawl or specialist security testing.</p><span>'+safe(r.url)+' · '+safe(date)+'</span></footer></div>';
     $('report-proposal')?.addEventListener('click',()=>{startProposal(r);navigate('editor');});
+    $('report-print')?.addEventListener('click',()=>window.print());
   }
   function startProposal(report=null) {
     const r=report||currentReport; lines=(r?.issues||[]).slice(0,8).map(i=>({name:i.recommended_service||i.title||'Website improvement',price:0,qty:1}));
