@@ -892,12 +892,13 @@ export default {
         const event=JSON.parse(raw);
         if(event.event==="payment.captured") {
           const entity=event.payload?.payment?.entity||{};
-          if(entity.order_id&&entity.id) {
+          if(entity.order_id&&entity.id&&entity.status==="captured"&&entity.currency==="INR"&&[49900,149900].includes(Number(entity.amount))) {
             const base=String(env.SUPABASE_URL||"").replace(/\/$/,"");
             const key=env.SUPABASE_SERVICE_ROLE_KEY;
-            const lookup=await fetch(base+"/rest/v1/payments?select=user_id&provider=eq.razorpay&provider_order_id=eq."+encodeURIComponent(entity.order_id),{headers:{"apikey":key,"Authorization":"Bearer "+key}});
+            const lookup=await fetch(base+"/rest/v1/payments?select=user_id,amount_minor,currency&provider=eq.razorpay&provider_order_id=eq."+encodeURIComponent(entity.order_id),{headers:{"apikey":key,"Authorization":`Bearer ${key}`}});
             const rows=await lookup.json();
-            if(rows?.[0]?.user_id) await serviceRpc(env,"activate_razorpay_payment",{p_user_id:rows[0].user_id,p_order_id:entity.order_id,p_payment_id:entity.id});
+            if(rows?.[0]?.user_id&&Number(rows[0].amount_minor)===Number(entity.amount)&&rows[0].currency===entity.currency)
+              await serviceRpc(env,"activate_razorpay_payment",{p_user_id:rows[0].user_id,p_order_id:entity.order_id,p_payment_id:entity.id});
           }
         }
         return json({ok:true},200);
