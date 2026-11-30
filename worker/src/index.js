@@ -692,7 +692,18 @@ async function addPageSpeed(report, env) {
       lcp: audits["largest-contentful-paint"]?.displayValue || null,
       cls: audits["cumulative-layout-shift"]?.displayValue || null,
       fcp: audits["first-contentful-paint"]?.displayValue || null,
-      tbt: audits["total-blocking-time"]?.displayValue || null
+      tbt: audits["total-blocking-time"]?.displayValue || null,
+      opportunities: Object.entries(categories).flatMap(([categoryName,category]) =>
+        (category?.auditRefs||[]).map(ref=>({ref,categoryName,audit:audits[ref.id]}))
+          .filter(item=>item.audit && typeof item.audit.score==="number" && item.audit.score<0.9 &&
+            !["notApplicable","manual","informative"].includes(item.audit.scoreDisplayMode))
+          .map(item=>({
+            id:item.ref.id,title:item.audit.title||item.ref.id,
+            description:item.audit.description||"Lighthouse identified an opportunity to improve this area.",
+            displayValue:item.audit.displayValue||"",
+            score:item.audit.score,category:item.categoryName
+          }))
+      ).slice(0,18)
     };
   }
 
@@ -703,6 +714,25 @@ async function addPageSpeed(report, env) {
     ]);
 
     if (!desktop && !mobile) return report;
+
+    const seenAuditIds=new Set(report.issues.map(issue=>String(issue.title).toLowerCase()));
+    const auditCandidates=[...(mobile?.opportunities||[]),...(desktop?.opportunities||[])];
+    for(const item of auditCandidates) {
+      const title=String(item.title||"").trim();
+      if(!title||seenAuditIds.has(title.toLowerCase())) continue;
+      seenAuditIds.add(title.toLowerCase());
+      const category=item.category==="seo"?"seo":
+        item.category==="accessibility"||item.category==="best-practices"?"trust":"performance";
+      const severity=item.score<=0.25?"high":"medium";
+      report.issues.push({
+        title:"Lighthouse: "+title,
+        category,severity,
+        evidence:[item.displayValue,item.id].filter(Boolean).join(" · "),
+        explanation:item.description,
+        recommendation:"Review the Lighthouse audit details and implement the recommended change. Re-run mobile and desktop PageSpeed tests after deployment.",
+        service:category==="seo"?"Technical SEO":category==="trust"?"Accessibility and quality improvements":"Website performance optimization"
+      });
+    }
 
     report.metrics.pageSpeed = {
       desktop,
