@@ -5,6 +5,12 @@ import { pathToFileURL } from 'node:url';
 const source = await readFile(new URL('../worker/src/index.js', import.meta.url), 'utf8');
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const { default: worker } = await import(moduleUrl);
+
+// Static regression guards for the Google reporting and payment webhook fixes.
+assert.equal((source.match(/function gscRows\\(/g) || []).length, 1, 'Google Search Console row formatter must have one canonical definition');
+assert.match(source, /ctr \\(\\%\\)/, 'Search Console CTR table values must be explicitly percentage-scaled');
+assert.match(source, /new Date\\(d\\+\\\"T00:00:00Z\\\"\\)/, 'Google report dates must reject impossible calendar dates');
+assert.match(source, /readLimitedBody\\(request,262144\\)/, 'Razorpay webhook bodies must be size-limited');
 const ORIGIN = 'https://getsitepitch.netlify.app';
 const ENV = {
   ALLOWED_ORIGINS: 'https://getsitepitch.pages.dev,https://getsitepitch.netlify.app',
