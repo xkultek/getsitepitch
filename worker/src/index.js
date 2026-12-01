@@ -853,7 +853,15 @@ export default {
         {
           ok: true,
           service: "GetSitePitch API",
-          version: "0.5.0"
+          version: "0.6.0",
+          integrations: {
+            supabaseAuth: Boolean(env.SUPABASE_URL && (env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY)),
+            razorpayCheckout: Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET && env.SUPABASE_SERVICE_ROLE_KEY),
+            razorpayWebhook: Boolean(env.RAZORPAY_WEBHOOK_SECRET && env.SUPABASE_SERVICE_ROLE_KEY),
+            googleOAuth: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+            googleReportingStorage: Boolean(env.GOOGLE_TOKEN_ENCRYPTION_KEY && env.SUPABASE_SERVICE_ROLE_KEY),
+            pageSpeed: Boolean(env.PAGESPEED_API_KEY)
+          }
         },
         200,
         cors
