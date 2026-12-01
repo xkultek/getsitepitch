@@ -815,6 +815,7 @@ async function gaReport(token,property,range,dimensions,metrics,limit=100){retur
 async function googleProperties(token){const [sites,accounts]=await Promise.all([googleFetch("https://www.googleapis.com/webmasters/v3/sites",token),googleFetch("https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200",token)]);const analytics=[];for(const a of accounts.accountSummaries||[])for(const p of a.propertySummaries||[])if(p.property?.startsWith("properties/"))analytics.push({id:p.property.slice(10),displayName:p.displayName||p.property,account:a.displayName||""});return{searchConsole:(sites.siteEntry||[]).map(s=>({siteUrl:s.siteUrl,permissionLevel:s.permissionLevel})),analytics};}
 function gscTotals(r){const x=r?.rows?.[0]||{};return{clicks:Number(x.clicks||0),impressions:Number(x.impressions||0),ctr:Number(x.ctr||0),position:Number(x.position||0)};}
 function reportRows(r){return{headers:(r.dimensionHeaders||[]).map(x=>x.name),rows:(r.rows||[]).map(x=>({dimension:x.dimensionValues?.map(v=>v.value).join(" · ")||"",metrics:(x.metricValues||[]).map(v=>Number(v.value||0))}))};}
+function gscRows(r){return{headers:["clicks","impressions","ctr","position"],rows:(r.rows||[]).map(x=>({dimension:x.keys?.[0]||"",metrics:[Number(x.clicks||0),Number(x.impressions||0),Number(x.ctr||0),Number(x.position||0)]}))};}
 async function googleReport(token,site,property,current,previous){
  const metrics=["totalUsers","sessions","engagedSessions","engagementRate","screenPageViews","conversions"];
  const [gNow,gPrev,gDates,gQueries,gPages,gaNow,gaPrev,gaDates,gaChannels,gaLanding]=await Promise.all([
@@ -826,7 +827,7 @@ async function googleReport(token,site,property,current,previous){
   gaReport(token,property,current,["landingPagePlusQueryString"],["sessions","totalUsers","conversions"],12)
  ]);
  const values=r=>Object.fromEntries(metrics.map((m,i)=>[m,Number(r?.rows?.[0]?.metricValues?.[i]?.value||0)]));
- return{searchConsole:{current:gscTotals(gNow),previous:gscTotals(gPrev),daily:reportRows(gDates),topQueries:reportRows(gQueries),topPages:reportRows(gPages)},analytics:{current:values(gaNow),previous:values(gaPrev),daily:reportRows(gaDates),channels:reportRows(gaChannels),landingPages:reportRows(gaLanding)}};
+ return{searchConsole:{current:gscTotals(gNow),previous:gscTotals(gPrev),daily:gscRows(gDates),topQueries:gscRows(gQueries),topPages:gscRows(gPages)},analytics:{current:values(gaNow),previous:values(gaPrev),daily:reportRows(gaDates),channels:reportRows(gaChannels),landingPages:reportRows(gaLanding)}};
 }
 
 export default {
@@ -852,7 +853,7 @@ export default {
         {
           ok: true,
           service: "GetSitePitch API",
-          version: "0.4.0"
+          version: "0.5.0"
         },
         200,
         cors
@@ -962,8 +963,8 @@ export default {
       try{
         const path=url.pathname;
         if(path==="/api/google/disconnect"&&request.method==="POST"){await googleDb(env,"google_connections?user_id=eq."+encodeURIComponent(auth.user.id),{method:"DELETE"});return json({ok:true},200,cors);}
+        if(path==="/api/google/status"&&request.method==="GET"){const row=await googleConnection(env,auth.user.id);return json({connected:Boolean(row),email:row?.email||null,searchConsoleSite:row?.selected_sc_site||null,analyticsProperty:row?.selected_ga4_property||null},200,cors);}
         const conn=await googleAccessToken(env,auth.user.id);
-        if(path==="/api/google/status"&&request.method==="GET")return json({connected:true,email:conn.row.email||null,searchConsoleSite:conn.row.selected_sc_site||null,analyticsProperty:conn.row.selected_ga4_property||null},200,cors);
         if(path==="/api/google/properties"&&request.method==="GET"){const p=await googleProperties(conn.token);return json({...p,selected:{searchConsoleSite:conn.row.selected_sc_site||"",analyticsProperty:conn.row.selected_ga4_property||""}},200,cors);}
         if(path==="/api/google/select"&&request.method==="POST"){const b=await request.json(),site=String(b.searchConsoleSite||"").slice(0,500),property=String(b.analyticsProperty||"").replace(/^properties\//,"").slice(0,40);if(!site||!/^\d{1,30}$/.test(property))return json({error:"Select both a Search Console site and a GA4 property."},400,cors);const p=await googleProperties(conn.token);if(!p.searchConsole.some(x=>x.siteUrl===site)||!p.analytics.some(x=>x.id===property))return json({error:"Selected properties are not available to this Google account."},403,cors);await googleDb(env,"google_connections?user_id=eq."+encodeURIComponent(auth.user.id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({selected_sc_site:site,selected_ga4_property:property})});return json({ok:true},200,cors);}
         if(path==="/api/google/report"&&request.method==="POST"){const b=await request.json(),c=b.current,p=b.previous,today=new Date(Date.now()-86400000).toISOString().slice(0,10);if(!validGoogleRange(c)||!validGoogleRange(p)||c.end>today||p.end>today)return json({error:"Choose valid date ranges ending before today. Google reporting data may be delayed."},400,cors);if((Date.parse(c.end)-Date.parse(c.start))/86400000>400||(Date.parse(p.end)-Date.parse(p.start))/86400000>400)return json({error:"Each date range must be 400 days or shorter."},400,cors);const site=conn.row.selected_sc_site,property=conn.row.selected_ga4_property;if(!site||!property)return json({error:"Choose both Google properties first."},409,cors);return json({ok:true,site,property,current:c,previous:p,report:await googleReport(conn.token,site,property,c,p)},200,cors);}
