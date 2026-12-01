@@ -5,7 +5,7 @@ create index if not exists payments_user_created_idx on public.payments(user_id,
 
 create or replace function public.create_pending_razorpay_payment(
  p_user_id uuid,p_order_id text,p_amount_minor bigint,p_currency text,p_plan_code text
-) returns jsonb language plpgsql security definer set search_path=public as $
+) returns jsonb language plpgsql security definer set search_path=public as $$
 declare
  expected_amount bigint;
  expected_currency text;
@@ -42,11 +42,11 @@ begin
    raise exception 'PAYMENT_ORDER_NOT_OPEN';
  end if;
  return jsonb_build_object('ok',true);
-end $;
+end $$;
 
 create or replace function public.activate_razorpay_payment(
  p_user_id uuid,p_order_id text,p_payment_id text
-) returns jsonb language plpgsql security definer set search_path=public as $
+) returns jsonb language plpgsql security definer set search_path=public as $$
 declare
  payment_row public.payments%rowtype;
  plan_row public.plans%rowtype;
@@ -100,7 +100,7 @@ begin
  );
 
  return jsonb_build_object('ok',true,'plan_code',plan_row.code,'current_period_end',period_end);
-end $;
+end $$;
 
 revoke all on function public.create_pending_razorpay_payment(uuid,text,bigint,text,text) from public,anon,authenticated;
 revoke all on function public.activate_razorpay_payment(uuid,text,text) from public,anon,authenticated;
