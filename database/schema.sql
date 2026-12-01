@@ -327,7 +327,7 @@ begin
    or payment_row.user_id<>p_user_id
    or payment_row.amount_minor<>p_amount_minor
    or payment_row.currency<>p_currency
-   or payment_row.plan_code<>p_plan_code then
+   or payment_row.plan_code is distinct from p_plan_code then
    raise exception 'PAYMENT_ORDER_CONFLICT';
  end if;
  if payment_row.status not in ('created','authorized') then
