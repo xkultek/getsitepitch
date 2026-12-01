@@ -8,7 +8,7 @@
   const show = (id, yes) => $(id)?.classList.toggle('hidden', !yes);
   const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const supabase = window.supabase?.createClient(SUPABASE_URL, SUPABASE_KEY);
-  let session = null, authMode = 'signin', scans = [], proposals = [], currentReport = null, lines = [];
+  let session = null, authMode = 'signin', scans = [], proposals = [], currentReport = null, lines = [], passwordRecovery = false;
   const local = (key, fallback) => { try { return JSON.parse(localStorage.getItem('gsp_'+key)) ?? fallback; } catch { return fallback; } };
   const persist = (key, value) => localStorage.setItem('gsp_'+key, JSON.stringify(value));
   function toast(message) { const el=$('toast'); if(el){el.textContent=message;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),3200);} }
@@ -67,7 +67,18 @@
   });
   $('menu-toggle')?.addEventListener('click',()=>$('sidebar')?.classList.toggle('open'));
   $('auth-switch')?.addEventListener('click',()=>setAuthMode(authMode==='signup'?'signin':'signup'));
-  $('auth-forgot')?.addEventListener('click',()=>setAuthMode('reset'));
+  $('auth-forgot')?.addEventListener('click',async()=>{
+    const email=$('auth-email').value.trim();
+    if(!email){authMessage('Enter your email address first, then choose Forgot password.',true);$('auth-email').focus();return;}
+    if(!supabase){authMessage('Authentication client is unavailable. Refresh and try again.',true);return;}
+    const button=$('auth-forgot');button.disabled=true;authMessage('Sending password reset link…');
+    try{
+      const result=await supabase.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+      if(result.error)throw result.error;
+      authMessage('If an account exists for this address, a password reset link has been sent. Check your inbox.');
+    }catch(error){authMessage(error.message||'Unable to send the reset link. Please try again.',true);}
+    finally{button.disabled=false;}
+  });
   $('password-toggle')?.addEventListener('click',()=>{const p=$('auth-password');p.type=p.type==='password'?'text':'password';$('password-toggle').textContent=p.type==='password'?'Show':'Hide';});
   $('auth-form')?.addEventListener('submit',async e=>{
     e.preventDefault(); if(!supabase){authMessage('Authentication client failed to load. Refresh and try again.',true);return;}
@@ -80,7 +91,10 @@
       else result=await supabase.auth.signInWithPassword({email,password});
       if(result.error) throw result.error;
       if(authMode==='signup'&&!result.data.session) authMessage('Account created. Check your email to confirm your address, then sign in.');
-      else if(authMode==='reset') {authMessage('Password updated. Please sign in.');setAuthMode('signin');}
+      else if(authMode==='reset') {
+        await supabase.auth.signOut();session=null;setSignedIn(false);setAuthMode('signin');
+        authMessage('Password updated successfully. Sign in with your new password.');
+      }
       else {session=result.data.session;setSignedIn(true);await refreshWorkspace();}
     } catch(err){authMessage(err.message||'Authentication failed.',true);}
     finally{$('auth-submit').disabled=false;}
@@ -242,11 +256,24 @@
   async function init(){
 
     if(!supabase){setAuthMode('signin');setSignedIn(false);authMessage('Supabase client unavailable. Check your connection and refresh.',true);return;}
+    supabase.auth.onAuthStateChange((event,newSession)=>{
+      session=newSession;
+      if(event==='PASSWORD_RECOVERY'){
+        passwordRecovery=true;
+        $('auth-email').value=newSession?.user?.email||$('auth-email').value;
+        setSignedIn(false);setAuthMode('reset');
+        authMessage('Choose a new password for your account.');
+        return;
+      }
+      setSignedIn(Boolean(session));
+      if(session){$('user-email').textContent=session.user.email||'Signed in';refreshWorkspace();}
+    });
     const {data}=await supabase.auth.getSession();session=data.session;const q=new URLSearchParams(location.search);const gc=q.get('google_connected'),ge=q.get('google_error');if(gc||ge){history.replaceState(null,'',location.pathname+'#analytics');if(ge){$('google-config-note').textContent=ge;show('google-config-note',true);}}
-    setSignedIn(Boolean(session));
-    if(session){$('user-email').textContent=session.user.email||'Signed in';$('user-avatar').textContent=(session.user.email||'G').charAt(0).toUpperCase();await refreshWorkspace();}
+    setSignedIn(passwordRecovery?false:Boolean(session));
+    if(passwordRecovery){setAuthMode('reset');authMessage('Choose a new password for your account.');}
+    if(session&&!passwordRecovery){$('user-email').textContent=session.user.email||'Signed in';$('user-avatar').textContent=(session.user.email||'G').charAt(0).toUpperCase();await refreshWorkspace();}
     const initial=location.hash.replace('#','');if(session&&initial)navigate(initial==='home'?'dashboard':initial);
-    supabase.auth.onAuthStateChange((_event,newSession)=>{session=newSession;setSignedIn(Boolean(session));if(session){$('user-email').textContent=session.user.email||'Signed in';refreshWorkspace();}});
+    
     if($('quick-url')&&initial==='scan')navigate('scan');
   }
   setAuthMode('signin'); setSignedIn(false); init();
