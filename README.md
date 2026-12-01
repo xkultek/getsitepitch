@@ -11,7 +11,8 @@ GetSitePitch is a static website intelligence workspace with a Supabase-authenti
 - `worker/src/index.js` — Cloudflare Worker API.
 - `worker/wrangler.toml` — Worker deployment configuration.
 - `database/schema.sql` — Supabase schema and policies.
-- `database/razorpay-migration.sql` — secure Razorpay billing tables/functions.
+- `database/razorpay-migration.sql` — secure Razorpay billing tables/functions for existing installations.
+- `database/google-analytics-migration.sql` — Google OAuth storage migration for existing installations.
 - `tests/worker-smoke.mjs` — Worker smoke tests.
 
 ## Deploy
@@ -25,7 +26,7 @@ GetSitePitch is a static website intelligence workspace with a Supabase-authenti
 
 ## Optional Google analytics integration
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for Google OAuth setup, required APIs, database migration and Worker secrets. Google Search Console and GA4 are optional; each user authorizes access to their own properties.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for Google OAuth setup, required APIs and Worker secrets. Fresh installs get the Google OAuth tables from `database/schema.sql`; existing installs apply the standalone Google migration. Each user authorizes read-only access to their own Search Console and GA4 properties.
 
 ## Local checks
 
@@ -33,4 +34,4 @@ Run `node --check assets/js/app.js`, `node --check worker/src/index.js`, and `no
 
 ## Important limitations
 
-Razorpay Orders checkout and server-side payment verification are implemented but remain inactive until the SQL migration and Worker secrets/webhook are configured. Pro purchases grant 30 days and require manual renewal; Lifetime grants 100 scans. PageSpeed is optional and requires a Worker secret. Website scanning inspects fetched HTML and is not a full browser-rendered audit. Review the security notes before operating a public scanning service.
+Razorpay Orders checkout, server-side signature verification and signed `payment.captured` webhook activation are implemented. They remain inactive until the billing SQL migration (for existing databases), Worker secrets and Razorpay webhook are configured and test-mode verified. Pro purchases grant 30 days and require manual renewal; Lifetime grants 100 scans. Google Search Console and GA4 reports use each user's authorized live data, including period comparisons, daily trends, top queries/pages, channels and landing pages; OAuth setup and Google API enablement are still account-level prerequisites. PageSpeed is optional and requires a Worker secret. Website scanning inspects fetched HTML and is not a full browser-rendered audit.
