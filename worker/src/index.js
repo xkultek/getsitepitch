@@ -794,6 +794,41 @@ async function addPageSpeed(report, env) {
   return report;
 }
 
+
+// Optional Google integrations: OAuth state is one-time, and tokens are AES-256-GCM encrypted at rest.
+const GOOGLE_SCOPES=["openid","email","profile","https://www.googleapis.com/auth/webmasters.readonly","https://www.googleapis.com/auth/analytics.readonly"];
+function bytesToB64(bytes){let s="";for(const b of new Uint8Array(bytes))s+=String.fromCharCode(b);return btoa(s);}
+function b64ToBytes(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
+async function sha256Hex(s){const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));return [...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,"0")).join("");}
+async function googleKey(env){if(!env.GOOGLE_TOKEN_ENCRYPTION_KEY)throw Error("GOOGLE_ENCRYPTION_KEY_MISSING");const raw=b64ToBytes(env.GOOGLE_TOKEN_ENCRYPTION_KEY);if(raw.length!==32)throw Error("GOOGLE_ENCRYPTION_KEY_INVALID");return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);}
+async function encryptGoogleTokens(tokens,env){const iv=crypto.getRandomValues(new Uint8Array(12));const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},await googleKey(env),new TextEncoder().encode(JSON.stringify(tokens)));return{encrypted_tokens:bytesToB64(cipher),token_iv:bytesToB64(iv)};}
+async function decryptGoogleTokens(row,env){const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64ToBytes(row.token_iv)},await googleKey(env),b64ToBytes(row.encrypted_tokens));return JSON.parse(new TextDecoder().decode(plain));}
+function googleHeaders(env){const k=env.SUPABASE_SERVICE_ROLE_KEY;if(!k)throw Error("GOOGLE_BACKEND_NOT_CONFIGURED");return{apikey:k,Authorization:"Bearer "+k,"Content-Type":"application/json",Accept:"application/json"};}
+async function googleDb(env,path,options={}){const base=String(env.SUPABASE_URL||"").replace(/\/$/,"");if(!base)throw Error("SUPABASE_CONFIGURATION_MISSING");const r=await fetch(base+"/rest/v1/"+path,{...options,headers:{...googleHeaders(env),...(options.headers||{})},signal:AbortSignal.timeout(12000)});const raw=await r.text();let data=null;try{data=raw?JSON.parse(raw):null;}catch{}if(!r.ok)throw Error("GOOGLE_DATABASE_ERROR: "+String(data?.message||raw||r.status).slice(0,160));return data;}
+function googleRedirectUri(request,env){return String(env.GOOGLE_REDIRECT_URI||new URL("/api/google/callback",request.url).toString());}
+async function googleConnection(env,userId){const rows=await googleDb(env,"google_connections?select=*&user_id=eq."+encodeURIComponent(userId)+"&limit=1");return rows?.[0]||null;}
+async function googleAccessToken(env,userId){const row=await googleConnection(env,userId);if(!row)throw Error("GOOGLE_NOT_CONNECTED");let t=await decryptGoogleTokens(row,env);if(!t.access_token||Number(t.expires_at||0)<Date.now()+60000){if(!t.refresh_token)throw Error("GOOGLE_RECONNECT_REQUIRED");const form=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,refresh_token:t.refresh_token,grant_type:"refresh_token"});const r=await fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:form,signal:AbortSignal.timeout(12000)});const fresh=await r.json().catch(()=>({}));if(!r.ok||!fresh.access_token)throw Error("GOOGLE_TOKEN_REFRESH_FAILED");t={...t,...fresh,refresh_token:t.refresh_token,expires_at:Date.now()+Number(fresh.expires_in||3600)*1000};const enc=await encryptGoogleTokens(t,env);await googleDb(env,"google_connections?user_id=eq."+encodeURIComponent(userId),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({...enc,expires_at:new Date(t.expires_at).toISOString()})});}return{token:t.access_token,row};}
+async function googleFetch(url,token,options={}){const r=await fetch(url,{...options,headers:{Authorization:"Bearer "+token,...(options.headers||{})},signal:AbortSignal.timeout(20000)});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(String(d?.error?.message||"Google API request failed").slice(0,200));return d;}
+function validGoogleRange(r){return r&&/^\d{4}-\d{2}-\d{2}$/.test(r.start)&&/^\d{4}-\d{2}-\d{2}$/.test(r.end)&&r.start<=r.end;}
+async function gscQuery(token,site,start,end,dimensions=[]){return googleFetch("https://www.googleapis.com/webmasters/v3/sites/"+encodeURIComponent(site)+"/searchAnalytics/query",token,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({startDate:start,endDate:end,dimensions,rowLimit:1000,type:"web"})});}
+async function gaReport(token,property,range,dimensions,metrics,limit=100){return googleFetch("https://analyticsdata.googleapis.com/v1beta/properties/"+encodeURIComponent(property)+":runReport",token,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dateRanges:[{startDate:range.start,endDate:range.end}],...(dimensions?.length?{dimensions:dimensions.map(name=>({name}))}:{}),metrics:metrics.map(name=>({name})),limit,keepEmptyRows:true})});}
+async function googleProperties(token){const [sites,accounts]=await Promise.all([googleFetch("https://www.googleapis.com/webmasters/v3/sites",token),googleFetch("https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200",token)]);const analytics=[];for(const a of accounts.accountSummaries||[])for(const p of a.propertySummaries||[])if(p.property?.startsWith("properties/"))analytics.push({id:p.property.slice(10),displayName:p.displayName||p.property,account:a.displayName||""});return{searchConsole:(sites.siteEntry||[]).map(s=>({siteUrl:s.siteUrl,permissionLevel:s.permissionLevel})),analytics};}
+function gscTotals(r){const x=r?.rows?.[0]||{};return{clicks:Number(x.clicks||0),impressions:Number(x.impressions||0),ctr:Number(x.ctr||0),position:Number(x.position||0)};}
+function reportRows(r){return{headers:(r.dimensionHeaders||[]).map(x=>x.name),rows:(r.rows||[]).map(x=>({dimension:x.dimensionValues?.map(v=>v.value).join(" · ")||"",metrics:(x.metricValues||[]).map(v=>Number(v.value||0))}))};}
+async function googleReport(token,site,property,current,previous){
+ const metrics=["totalUsers","sessions","engagedSessions","engagementRate","screenPageViews","conversions"];
+ const [gNow,gPrev,gDates,gQueries,gPages,gaNow,gaPrev,gaDates,gaChannels,gaLanding]=await Promise.all([
+  gscQuery(token,site,current.start,current.end),gscQuery(token,site,previous.start,previous.end),
+  gscQuery(token,site,current.start,current.end,["date"]),gscQuery(token,site,current.start,current.end,["query"]),gscQuery(token,site,current.start,current.end,["page"]),
+  gaReport(token,property,current,[],metrics,1),gaReport(token,property,previous,[],metrics,1),
+  gaReport(token,property,current,["date"],["totalUsers","sessions"],1000),
+  gaReport(token,property,current,["sessionDefaultChannelGroup"],["sessions","totalUsers"],12),
+  gaReport(token,property,current,["landingPagePlusQueryString"],["sessions","totalUsers","conversions"],12)
+ ]);
+ const values=r=>Object.fromEntries(metrics.map((m,i)=>[m,Number(r?.rows?.[0]?.metricValues?.[i]?.value||0)]));
+ return{searchConsole:{current:gscTotals(gNow),previous:gscTotals(gPrev),daily:reportRows(gDates),topQueries:reportRows(gQueries),topPages:reportRows(gPages)},analytics:{current:values(gaNow),previous:values(gaPrev),daily:reportRows(gaDates),channels:reportRows(gaChannels),landingPages:reportRows(gaLanding)}};
+}
+
 export default {
   async fetch(request, env) {
     const cors = getCorsHeaders(request, env);
@@ -905,6 +940,34 @@ export default {
       } catch {
         return json({error:"Webhook processing failed."},500);
       }
+    }
+
+
+    if(url.pathname==="/api/google/connect"&&request.method==="POST"){
+      if(!isAllowedOrigin(request,env))return json({error:"This website origin is not allowed."},403,cors);
+      const auth=await authenticateSupabase(request,env);if(!auth.ok)return json({error:"Sign in before connecting Google."},401,cors);
+      if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET||!env.GOOGLE_TOKEN_ENCRYPTION_KEY||!env.SUPABASE_SERVICE_ROLE_KEY)return json({error:"Google integration is not configured on this deployment yet."},503,cors);
+      try{const state=bytesToB64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");const hash=await sha256Hex(state);await googleDb(env,"google_oauth_states",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({state_hash:hash,user_id:auth.user.id,expires_at:new Date(Date.now()+600000).toISOString()})});const p=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:googleRedirectUri(request,env),response_type:"code",scope:GOOGLE_SCOPES.join(" "),access_type:"offline",prompt:"consent",include_granted_scopes:"true",state});return json({authorization_url:"https://accounts.google.com/o/oauth2/v2/auth?"+p.toString()},200,cors);}catch{return json({error:"Unable to start Google authorization. Check the Worker configuration and database migration."},503,cors);}
+    }
+    if(url.pathname==="/api/google/callback"&&request.method==="GET"){
+      const state=url.searchParams.get("state")||"",code=url.searchParams.get("code")||"",front=String(env.GOOGLE_FRONTEND_URL||"https://getsitepitch.pages.dev/app.html#analytics");
+      const redirect=(key,msg)=>Response.redirect(front.replace(/#.*$/,"")+"?"+key+"="+encodeURIComponent(msg)+"#analytics",302);
+      if(!state||!code||!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET||!env.GOOGLE_TOKEN_ENCRYPTION_KEY||!env.SUPABASE_SERVICE_ROLE_KEY)return redirect("google_error","Google authorization could not be completed.");
+      try{const hash=await sha256Hex(state),rows=await googleDb(env,"google_oauth_states?select=user_id,expires_at&state_hash=eq."+encodeURIComponent(hash)+"&limit=1"),rec=rows?.[0];if(!rec||new Date(rec.expires_at).getTime()<Date.now())return redirect("google_error","Google authorization expired. Please connect again.");await googleDb(env,"google_oauth_states?state_hash=eq."+encodeURIComponent(hash),{method:"DELETE"});const form=new URLSearchParams({code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,redirect_uri:googleRedirectUri(request,env),grant_type:"authorization_code"});const tr=await fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:form,signal:AbortSignal.timeout(15000)}),tokens=await tr.json().catch(()=>({}));if(!tr.ok||!tokens.access_token)return redirect("google_error","Google did not return an access token. Check OAuth redirect settings.");tokens.expires_at=Date.now()+Number(tokens.expires_in||3600)*1000;const info=await googleFetch("https://openidconnect.googleapis.com/v1/userinfo",tokens.access_token),enc=await encryptGoogleTokens(tokens,env);await googleDb(env,"google_connections",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:rec.user_id,email:info.email||null,...enc,expires_at:new Date(tokens.expires_at).toISOString(),scopes:tokens.scope||GOOGLE_SCOPES.join(" ")})});return Response.redirect(front.replace(/#.*$/,"")+"?google_connected=1#analytics",302);}catch{return redirect("google_error","Could not save the Google connection. Check the migration and encryption secret.");}
+    }
+    if(url.pathname.startsWith("/api/google/")){
+      if(!isAllowedOrigin(request,env))return json({error:"This website origin is not allowed."},403,cors);
+      const auth=await authenticateSupabase(request,env);if(!auth.ok)return json({error:"Sign in again to use Google integrations."},401,cors);
+      if(!env.SUPABASE_SERVICE_ROLE_KEY||!env.GOOGLE_TOKEN_ENCRYPTION_KEY)return json({error:"Google integration backend is not configured."},503,cors);
+      try{
+        const path=url.pathname;
+        if(path==="/api/google/disconnect"&&request.method==="POST"){await googleDb(env,"google_connections?user_id=eq."+encodeURIComponent(auth.user.id),{method:"DELETE"});return json({ok:true},200,cors);}
+        const conn=await googleAccessToken(env,auth.user.id);
+        if(path==="/api/google/status"&&request.method==="GET")return json({connected:true,email:conn.row.email||null,searchConsoleSite:conn.row.selected_sc_site||null,analyticsProperty:conn.row.selected_ga4_property||null},200,cors);
+        if(path==="/api/google/properties"&&request.method==="GET"){const p=await googleProperties(conn.token);return json({...p,selected:{searchConsoleSite:conn.row.selected_sc_site||"",analyticsProperty:conn.row.selected_ga4_property||""}},200,cors);}
+        if(path==="/api/google/select"&&request.method==="POST"){const b=await request.json(),site=String(b.searchConsoleSite||"").slice(0,500),property=String(b.analyticsProperty||"").replace(/^properties\//,"").slice(0,40);if(!site||!/^\d{1,30}$/.test(property))return json({error:"Select both a Search Console site and a GA4 property."},400,cors);const p=await googleProperties(conn.token);if(!p.searchConsole.some(x=>x.siteUrl===site)||!p.analytics.some(x=>x.id===property))return json({error:"Selected properties are not available to this Google account."},403,cors);await googleDb(env,"google_connections?user_id=eq."+encodeURIComponent(auth.user.id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({selected_sc_site:site,selected_ga4_property:property})});return json({ok:true},200,cors);}
+        if(path==="/api/google/report"&&request.method==="POST"){const b=await request.json(),c=b.current,p=b.previous,today=new Date(Date.now()-86400000).toISOString().slice(0,10);if(!validGoogleRange(c)||!validGoogleRange(p)||c.end>today||p.end>today)return json({error:"Choose valid date ranges ending before today. Google reporting data may be delayed."},400,cors);if((Date.parse(c.end)-Date.parse(c.start))/86400000>400||(Date.parse(p.end)-Date.parse(p.start))/86400000>400)return json({error:"Each date range must be 400 days or shorter."},400,cors);const site=conn.row.selected_sc_site,property=conn.row.selected_ga4_property;if(!site||!property)return json({error:"Choose both Google properties first."},409,cors);return json({ok:true,site,property,current:c,previous:p,report:await googleReport(conn.token,site,property,c,p)},200,cors);}
+      }catch(e){const m=e.message==="GOOGLE_NOT_CONNECTED"?"Connect a Google account first.":e.message==="GOOGLE_RECONNECT_REQUIRED"||e.message==="GOOGLE_TOKEN_REFRESH_FAILED"?"Your Google connection needs to be refreshed. Disconnect and reconnect.":e.message==="GOOGLE_BACKEND_NOT_CONFIGURED"?"Google integration backend is not configured.":String(e.message||"Google request failed.").slice(0,220);return json({error:m},503,cors);}
     }
 
     if (url.pathname === "/api/workspace" && request.method === "GET") {
