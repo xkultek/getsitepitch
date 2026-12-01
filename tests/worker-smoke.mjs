@@ -44,7 +44,7 @@ globalThis.fetch = async (input, init = {}) => {
   const body = await res.json();
   assert.equal(res.status, 200);
   assert.equal(body.ok, true);
-  assert.equal(body.version, '0.4.0');
+  assert.equal(body.version, '0.5.0');
   assert.equal(res.headers.get('access-control-allow-origin'), ORIGIN);
 }
 
@@ -105,6 +105,14 @@ globalThis.fetch = async (input, init = {}) => {
   assert.equal(res.status, 400);
   assert.match(body.error, /hostname is not allowed/i);
   assert.ok(!calls.includes('http://127.0.0.1/'));
+}
+
+// Google integration endpoints remain protected by Supabase authentication.
+{
+  const connect = await worker.fetch(req('/api/google/connect', { method: 'POST', body: {} }), ENV);
+  assert.equal(connect.status, 401);
+  const status = await worker.fetch(req('/api/google/status'), ENV);
+  assert.equal(status.status, 401);
 }
 
 // Unknown routes return JSON 404.
