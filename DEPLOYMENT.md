@@ -50,3 +50,26 @@ Deploy the repository root as a static site. No build command is required. For C
 ## Billing behaviour and limitations
 
 Razorpay Orders checkout is implemented for one-time purchases: Pro is ₹499 for 30 days (manual renewal; no automatic recurring charge), and Lifetime is ₹1,499 for 100 scans. The Worker creates orders, verifies checkout signatures server-side, and processes signed `payment.captured` webhooks. Paid access is activated only by the server-side database function. Do not launch payments until the SQL migration is applied and all four Razorpay/Supabase Worker secrets plus the Razorpay webhook are configured and tested in Razorpay test mode. Use live keys only after successful test-mode verification.
+
+
+## Optional Google Search Console + GA4 integration
+
+Before users can connect:
+
+1. Back up Supabase and run `database/google-analytics-migration.sql` in the Supabase SQL Editor.
+2. In Google Cloud Console, enable **Google Search Console API**, **Google Analytics Data API**, and **Google Analytics Admin API**.
+3. Configure the OAuth consent screen. Add test users while testing. The requested Search Console and Analytics reporting scopes access private user data; complete Google's verification requirements before offering authorization to the public.
+4. Create an OAuth client ID with application type **Web application**. Add this exact authorized redirect URI: `https://sitepitch-api.getsitepitch.workers.dev/api/google/callback`.
+5. Configure these Worker secrets from the `worker/` directory:
+   ```sh
+   npx wrangler secret put GOOGLE_CLIENT_ID
+   npx wrangler secret put GOOGLE_CLIENT_SECRET
+   npx wrangler secret put GOOGLE_TOKEN_ENCRYPTION_KEY
+   ```
+   Generate the encryption key as a base64-encoded 32-byte value, for example `openssl rand -base64 32`. Store it securely; losing it makes stored Google refresh tokens unreadable.
+6. The existing `SUPABASE_SERVICE_ROLE_KEY` Worker secret is also required and must never be exposed in frontend code.
+7. Deploy the Worker and frontend. Users open **SEO & Analytics**, connect Google, and select one Search Console property and one GA4 property.
+
+The default frontend callback is `https://getsitepitch.pages.dev/app.html#analytics`. Set the Worker variable `GOOGLE_FRONTEND_URL` if your production frontend uses a different URL. OAuth redirect URI must exactly match the URI registered in Google Cloud Console.
+
+Tokens are encrypted with AES-256-GCM before being stored in Supabase, and the integration requests read-only scopes. Search Console and GA4 metrics remain separate in reports. Google may require OAuth app verification before external users can authorize these scopes.
