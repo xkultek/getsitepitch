@@ -23,6 +23,10 @@ GetSitePitch is a static website intelligence workspace with a Supabase-authenti
 5. Ensure the deployed frontend origin is included in Worker `ALLOWED_ORIGINS`.
 6. Open `/api/health` on the Worker and verify `ok: true`.
 
+## Optional Google analytics integration
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for Google OAuth setup, required APIs, database migration and Worker secrets. Google Search Console and GA4 are optional; each user authorizes access to their own properties.
+
 ## Local checks
 
 Run `node --check assets/js/app.js`, `node --check worker/src/index.js`, and `node tests/worker-smoke.mjs`.
