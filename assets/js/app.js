@@ -8,7 +8,7 @@
   const show = (id, yes) => $(id)?.classList.toggle('hidden', !yes);
   const safe = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const supabase = window.supabase?.createClient(SUPABASE_URL, SUPABASE_KEY);
-  let session = null, authMode = 'signin', scans = [], proposals = [], currentReport = null, lines = [];
+  let session = null, authMode = 'signin', scans = [], proposals = [], currentReport = null, lines = [], passwordRecovery = false;
   const local = (key, fallback) => { try { return JSON.parse(localStorage.getItem('gsp_'+key)) ?? fallback; } catch { return fallback; } };
   const persist = (key, value) => localStorage.setItem('gsp_'+key, JSON.stringify(value));
   function toast(message) { const el=$('toast'); if(el){el.textContent=message;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),3200);} }
@@ -256,13 +256,10 @@
   async function init(){
 
     if(!supabase){setAuthMode('signin');setSignedIn(false);authMessage('Supabase client unavailable. Check your connection and refresh.',true);return;}
-    const {data}=await supabase.auth.getSession();session=data.session;const q=new URLSearchParams(location.search);const gc=q.get('google_connected'),ge=q.get('google_error');if(gc||ge){history.replaceState(null,'',location.pathname+'#analytics');if(ge){$('google-config-note').textContent=ge;show('google-config-note',true);}}
-    setSignedIn(Boolean(session));
-    if(session){$('user-email').textContent=session.user.email||'Signed in';$('user-avatar').textContent=(session.user.email||'G').charAt(0).toUpperCase();await refreshWorkspace();}
-    const initial=location.hash.replace('#','');if(session&&initial)navigate(initial==='home'?'dashboard':initial);
     supabase.auth.onAuthStateChange((event,newSession)=>{
       session=newSession;
       if(event==='PASSWORD_RECOVERY'){
+        passwordRecovery=true;
         $('auth-email').value=newSession?.user?.email||$('auth-email').value;
         setSignedIn(false);setAuthMode('reset');
         authMessage('Choose a new password for your account.');
@@ -271,6 +268,12 @@
       setSignedIn(Boolean(session));
       if(session){$('user-email').textContent=session.user.email||'Signed in';refreshWorkspace();}
     });
+    const {data}=await supabase.auth.getSession();session=data.session;const q=new URLSearchParams(location.search);const gc=q.get('google_connected'),ge=q.get('google_error');if(gc||ge){history.replaceState(null,'',location.pathname+'#analytics');if(ge){$('google-config-note').textContent=ge;show('google-config-note',true);}}
+    setSignedIn(passwordRecovery?false:Boolean(session));
+    if(passwordRecovery){setAuthMode('reset');authMessage('Choose a new password for your account.');}
+    if(session&&!passwordRecovery){$('user-email').textContent=session.user.email||'Signed in';$('user-avatar').textContent=(session.user.email||'G').charAt(0).toUpperCase();await refreshWorkspace();}
+    const initial=location.hash.replace('#','');if(session&&initial)navigate(initial==='home'?'dashboard':initial);
+    
     if($('quick-url')&&initial==='scan')navigate('scan');
   }
   setAuthMode('signin'); setSignedIn(false); init();
