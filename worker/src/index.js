@@ -100,7 +100,7 @@ async function serviceRpc(env, functionName, args) {
   if(!base||!key) throw new Error("PAYMENT_BACKEND_NOT_CONFIGURED");
   const response=await fetch(`${base}/rest/v1/rpc/${functionName}`,{
     method:"POST",
-    headers:{"apikey":key,"Authorization":`Bearer ${key}`,"Content-Type":"application/json","Accept":"application/json"},
+    headers:{"apikey":key,"Content-Type":"application/json","Accept":"application/json"},
     body:JSON.stringify(args),
     signal:AbortSignal.timeout(10000)
   });
@@ -803,7 +803,7 @@ async function sha256Hex(s){const d=await crypto.subtle.digest("SHA-256",new Tex
 async function googleKey(env){if(!env.GOOGLE_TOKEN_ENCRYPTION_KEY)throw Error("GOOGLE_ENCRYPTION_KEY_MISSING");const raw=b64ToBytes(env.GOOGLE_TOKEN_ENCRYPTION_KEY);if(raw.length!==32)throw Error("GOOGLE_ENCRYPTION_KEY_INVALID");return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);}
 async function encryptGoogleTokens(tokens,env){const iv=crypto.getRandomValues(new Uint8Array(12));const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},await googleKey(env),new TextEncoder().encode(JSON.stringify(tokens)));return{encrypted_tokens:bytesToB64(cipher),token_iv:bytesToB64(iv)};}
 async function decryptGoogleTokens(row,env){const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64ToBytes(row.token_iv)},await googleKey(env),b64ToBytes(row.encrypted_tokens));return JSON.parse(new TextDecoder().decode(plain));}
-function googleHeaders(env){const k=env.SUPABASE_SERVICE_ROLE_KEY;if(!k)throw Error("GOOGLE_BACKEND_NOT_CONFIGURED");return{apikey:k,Authorization:"Bearer "+k,"Content-Type":"application/json",Accept:"application/json"};}
+function googleHeaders(env){const k=env.SUPABASE_SERVICE_ROLE_KEY;if(!k)throw Error("GOOGLE_BACKEND_NOT_CONFIGURED");return{apikey:k,"Content-Type":"application/json",Accept:"application/json"};}
 async function googleDb(env,path,options={}){const base=String(env.SUPABASE_URL||"").replace(/\/$/,"");if(!base)throw Error("SUPABASE_CONFIGURATION_MISSING");const r=await fetch(base+"/rest/v1/"+path,{...options,headers:{...googleHeaders(env),...(options.headers||{})},signal:AbortSignal.timeout(12000)});const raw=await r.text();let data=null;try{data=raw?JSON.parse(raw):null;}catch{}if(!r.ok)throw Error("GOOGLE_DATABASE_ERROR: "+String(data?.message||raw||r.status).slice(0,160));return data;}
 function googleRedirectUri(request,env){return String(env.GOOGLE_REDIRECT_URI||new URL("/api/google/callback",request.url).toString());}
 async function googleConnection(env,userId){const rows=await googleDb(env,"google_connections?select=*&user_id=eq."+encodeURIComponent(userId)+"&limit=1");return rows?.[0]||null;}
@@ -941,7 +941,7 @@ export default {
           if(entity.order_id&&entity.id&&entity.status==="captured"&&entity.currency==="INR"&&[49900,149900].includes(Number(entity.amount))) {
             const base=String(env.SUPABASE_URL||"").replace(/\/$/,"");
             const key=env.SUPABASE_SERVICE_ROLE_KEY;
-            const lookup=await fetch(base+"/rest/v1/payments?select=user_id,amount_minor,currency,status&provider=eq.razorpay&provider_order_id=eq."+encodeURIComponent(entity.order_id),{headers:{"apikey":key,"Authorization":`Bearer ${key}`},signal:AbortSignal.timeout(10000)});
+            const lookup=await fetch(base+"/rest/v1/payments?select=user_id,amount_minor,currency,status&provider=eq.razorpay&provider_order_id=eq."+encodeURIComponent(entity.order_id),{headers:{"apikey":key},signal:AbortSignal.timeout(10000)});
             if(!lookup.ok) throw new Error("PAYMENT_LOOKUP_FAILED");
             const rows=await lookup.json();
             if(rows?.[0]?.user_id&&Number(rows[0].amount_minor)===Number(entity.amount)&&rows[0].currency===entity.currency)
