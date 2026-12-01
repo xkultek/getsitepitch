@@ -42,3 +42,15 @@
 - Both HTML files parsed with Python's HTML parser.
 - `worker/wrangler.toml` parsed with Python's TOML parser.
 - Live Cloudflare/Supabase deployment and live database schema execution were not verifiable from this environment. Do not interpret local smoke tests as proof that production accounts, DNS, email confirmation or the live database are configured correctly.
+
+
+## Unified Google analytics workspace (1 December 2026)
+
+- Added optional Google OAuth for Search Console and GA4 using read-only scopes.
+- Added one-time OAuth state validation and AES-256-GCM encryption for stored Google tokens.
+- Added property discovery and selection, token refresh, disconnect, and custom date-range comparisons.
+- Added Search Console clicks, impressions, CTR, average position, queries and pages; GA4 users, sessions, engaged sessions, engagement rate, page views, conversions, channels and landing pages.
+- Added a combined printable analytics report and deployment instructions.
+- Added Supabase migration. Google Cloud OAuth setup and Worker secrets are required before live account connections work.
+- API health version advanced to 0.5.0.
+- Frontend and Worker JavaScript syntax parsing passed after the integration patch. Live Google OAuth, Google API permissions, Supabase migration, Razorpay test payments and production deployment have not been exercised.
