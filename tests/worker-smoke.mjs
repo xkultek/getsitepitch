@@ -50,7 +50,10 @@ globalThis.fetch = async (input, init = {}) => {
   const body = await res.json();
   assert.equal(res.status, 200);
   assert.equal(body.ok, true);
-  assert.equal(body.version, '0.5.0');
+  assert.equal(body.version, '0.6.0');
+  assert.equal(body.integrations.supabaseAuth, true);
+  assert.equal(body.integrations.razorpayCheckout, false);
+  assert.equal(body.integrations.googleOAuth, false);
   assert.equal(res.headers.get('access-control-allow-origin'), ORIGIN);
 }
 
