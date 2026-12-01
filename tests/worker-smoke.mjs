@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const source = await readFile(new URL('../worker/src/index.js', import.meta.url), 'utf8');
+const billingSql = await readFile(new URL('../database/razorpay-migration.sql', import.meta.url), 'utf8');
+const schemaSql = await readFile(new URL('../database/schema.sql', import.meta.url), 'utf8');
+const appSource = await readFile(new URL('../assets/js/app.js', import.meta.url), 'utf8');
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 const { default: worker } = await import(moduleUrl);
 
@@ -11,6 +14,13 @@ assert.equal((source.match(/function gscRows\(/g) || []).length, 1, 'Google Sear
 assert.match(source, /ctr \(%\)/, 'Search Console CTR table values must be explicitly percentage-scaled');
 assert.match(source, /new Date\(d\+"T00:00:00Z"\)/, 'Google report dates must reject impossible calendar dates');
 assert.match(source, /readLimitedBody\(request,262144\)/, 'Razorpay webhook bodies must be size-limited');
+for (const sql of [billingSql, schemaSql]) {
+  assert.match(sql, /pg_advisory_xact_lock\(hashtextextended\(p_user_id::text,0\)\)/, 'Razorpay activations must serialize per user');
+  assert.match(sql, /provider_payment_id is distinct from p_payment_id/i, 'Repeated activation must match the original Razorpay payment ID');
+  assert.match(sql, /PAYMENT_ORDER_CONFLICT/, 'Existing Razorpay order IDs must be checked for owner and price conflicts');
+}
+assert.match(appSource, /resetPasswordForEmail\(/, 'Forgot-password must send a Supabase recovery email');
+assert.match(appSource, /PASSWORD_RECOVERY/, 'Password recovery callback must open the new-password form');
 const ORIGIN = 'https://getsitepitch.netlify.app';
 const ENV = {
   ALLOWED_ORIGINS: 'https://getsitepitch.pages.dev,https://getsitepitch.netlify.app',
