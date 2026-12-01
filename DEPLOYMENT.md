@@ -3,7 +3,7 @@
 ## Supabase
 
 1. Back up the database.
-2. If the base schema is already installed from the earlier setup, run `database/razorpay-migration.sql` in the Supabase SQL Editor. For a fresh installation, run `database/schema.sql` (it includes the same billing migration).
+2. For a fresh installation, run `database/schema.sql` (it includes the billing and Google OAuth tables/functions). If the base schema was installed before billing, run `database/razorpay-migration.sql`. If Google OAuth tables do not yet exist, also run `database/google-analytics-migration.sql`.
 3. Enable email/password authentication.
 4. Set the Supabase Site URL and allowed redirect URLs to `https://getsitepitch.pages.dev` and `https://getsitepitch.pages.dev/app.html`.
 5. Never expose a service-role key in frontend code.
@@ -56,7 +56,7 @@ Razorpay Orders checkout is implemented for one-time purchases: Pro is ₹499 fo
 
 Before users can connect:
 
-1. Back up Supabase and run `database/google-analytics-migration.sql` in the Supabase SQL Editor.
+1. Confirm `google_oauth_states` and `google_connections` exist in Supabase. Fresh installs created from the current `database/schema.sql` already include them; older installs must apply `database/google-analytics-migration.sql` once.
 2. In Google Cloud Console, enable **Google Search Console API**, **Google Analytics Data API**, and **Google Analytics Admin API**.
 3. Configure the OAuth consent screen. Add test users while testing. The requested Search Console and Analytics reporting scopes access private user data; complete Google's verification requirements before offering authorization to the public.
 4. Create an OAuth client ID with application type **Web application**. Add this exact authorized redirect URI: `https://sitepitch-api.getsitepitch.workers.dev/api/google/callback`.
@@ -70,6 +70,6 @@ Before users can connect:
 6. The existing `SUPABASE_SERVICE_ROLE_KEY` Worker secret is also required and must never be exposed in frontend code.
 7. Deploy the Worker and frontend. Users open **SEO & Analytics**, connect Google, and select one Search Console property and one GA4 property.
 
-The default frontend callback is `https://getsitepitch.pages.dev/app.html#analytics`. Set the Worker variable `GOOGLE_FRONTEND_URL` if your production frontend uses a different URL. OAuth redirect URI must exactly match the URI registered in Google Cloud Console.
+The default frontend callback is `https://getsitepitch.pages.dev/app.html#analytics`. Set the Worker variable `GOOGLE_FRONTEND_URL` if your production frontend uses a different URL. The callback endpoint uses `GOOGLE_REDIRECT_URI` when supplied; otherwise it derives `https://sitepitch-api.getsitepitch.workers.dev/api/google/callback` from the request. The redirect URI must exactly match the URI registered in Google Cloud Console.
 
-Tokens are encrypted with AES-256-GCM before being stored in Supabase, and the integration requests read-only scopes. Search Console and GA4 metrics remain separate in reports. Google may require OAuth app verification before external users can authorize these scopes.
+Tokens are encrypted with AES-256-GCM before being stored in Supabase, and the integration requests read-only scopes. Search Console and GA4 metrics remain separate in reports. The report includes current-versus-previous period KPIs, daily trend rows, top queries, top pages, traffic channels and landing pages. CTR in query/page/daily tables is formatted as a percentage. Google may require OAuth app verification before external users can authorize these scopes.
