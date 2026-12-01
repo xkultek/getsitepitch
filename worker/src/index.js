@@ -809,14 +809,13 @@ function googleRedirectUri(request,env){return String(env.GOOGLE_REDIRECT_URI||n
 async function googleConnection(env,userId){const rows=await googleDb(env,"google_connections?select=*&user_id=eq."+encodeURIComponent(userId)+"&limit=1");return rows?.[0]||null;}
 async function googleAccessToken(env,userId){const row=await googleConnection(env,userId);if(!row)throw Error("GOOGLE_NOT_CONNECTED");let t=await decryptGoogleTokens(row,env);if(!t.access_token||Number(t.expires_at||0)<Date.now()+60000){if(!t.refresh_token)throw Error("GOOGLE_RECONNECT_REQUIRED");const form=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,refresh_token:t.refresh_token,grant_type:"refresh_token"});const r=await fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:form,signal:AbortSignal.timeout(12000)});const fresh=await r.json().catch(()=>({}));if(!r.ok||!fresh.access_token)throw Error("GOOGLE_TOKEN_REFRESH_FAILED");t={...t,...fresh,refresh_token:t.refresh_token,expires_at:Date.now()+Number(fresh.expires_in||3600)*1000};const enc=await encryptGoogleTokens(t,env);await googleDb(env,"google_connections?user_id=eq."+encodeURIComponent(userId),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({...enc,expires_at:new Date(t.expires_at).toISOString()})});}return{token:t.access_token,row};}
 async function googleFetch(url,token,options={}){const r=await fetch(url,{...options,headers:{Authorization:"Bearer "+token,...(options.headers||{})},signal:AbortSignal.timeout(20000)});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(String(d?.error?.message||"Google API request failed").slice(0,200));return d;}
-function validGoogleRange(r){return r&&/^\d{4}-\d{2}-\d{2}$/.test(r.start)&&/^\d{4}-\d{2}-\d{2}$/.test(r.end)&&r.start<=r.end;}
+function validGoogleRange(r){if(!r||typeof r.start!=="string"||typeof r.end!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(r.start)||!/^\d{4}-\d{2}-\d{2}$/.test(r.end)||r.start>r.end)return false;const valid=d=>{const x=new Date(d+"T00:00:00Z");return Number.isFinite(x.getTime())&&x.toISOString().slice(0,10)===d;};return valid(r.start)&&valid(r.end);}
 async function gscQuery(token,site,start,end,dimensions=[]){return googleFetch("https://www.googleapis.com/webmasters/v3/sites/"+encodeURIComponent(site)+"/searchAnalytics/query",token,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({startDate:start,endDate:end,dimensions,rowLimit:1000,type:"web"})});}
 async function gaReport(token,property,range,dimensions,metrics,limit=100){return googleFetch("https://analyticsdata.googleapis.com/v1beta/properties/"+encodeURIComponent(property)+":runReport",token,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dateRanges:[{startDate:range.start,endDate:range.end}],...(dimensions?.length?{dimensions:dimensions.map(name=>({name}))}:{}),metrics:metrics.map(name=>({name})),limit,keepEmptyRows:true})});}
 async function googleProperties(token){const [sites,accounts]=await Promise.all([googleFetch("https://www.googleapis.com/webmasters/v3/sites",token),googleFetch("https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200",token)]);const analytics=[];for(const a of accounts.accountSummaries||[])for(const p of a.propertySummaries||[])if(p.property?.startsWith("properties/"))analytics.push({id:p.property.slice(10),displayName:p.displayName||p.property,account:a.displayName||""});return{searchConsole:(sites.siteEntry||[]).map(s=>({siteUrl:s.siteUrl,permissionLevel:s.permissionLevel})),analytics};}
 function gscTotals(r){const x=r?.rows?.[0]||{};return{clicks:Number(x.clicks||0),impressions:Number(x.impressions||0),ctr:Number(x.ctr||0),position:Number(x.position||0)};}
 function reportRows(r){return{headers:(r.dimensionHeaders||[]).map(x=>x.name),rows:(r.rows||[]).map(x=>({dimension:x.dimensionValues?.map(v=>v.value).join(" · ")||"",metrics:(x.metricValues||[]).map(v=>Number(v.value||0))}))};}
-function gscRows(r){return{headers:["clicks","impressions","ctr","position"],rows:(r.rows||[]).map(x=>({dimension:x.keys?.[0]||"",metrics:[Number(x.clicks||0),Number(x.impressions||0),Number(x.ctr||0)*100,Number(x.position||0)]}))};}
-function gscRows(r){return{headers:["clicks","impressions","ctr","position"],rows:(r.rows||[]).map(x=>({dimension:x.keys?.[0]||"",metrics:[Number(x.clicks||0),Number(x.impressions||0),Number(x.ctr||0),Number(x.position||0)]}))};}
+function gscRows(r){return{headers:["clicks","impressions","ctr (%)","position"],rows:(r.rows||[]).map(x=>({dimension:x.keys?.[0]||"",metrics:[Number(x.clicks||0),Number(x.impressions||0),Number(x.ctr||0)*100,Number(x.position||0)]}))};}
 async function googleReport(token,site,property,current,previous){
  const metrics=["totalUsers","sessions","engagedSessions","engagementRate","screenPageViews","conversions"];
  const [gNow,gPrev,gDates,gQueries,gPages,gaNow,gaPrev,gaDates,gaChannels,gaLanding]=await Promise.all([
@@ -893,7 +892,7 @@ export default {
       if(!isAllowedOrigin(request,env)) return json({error:"This website origin is not allowed."},403,cors);
       const auth=await authenticateSupabase(request,env);
       if(!auth.ok) return json({error:"Sign in again before confirming payment."},401,cors);
-      if(!env.RAZORPAY_KEY_SECRET||!env.SUPABASE_SERVICE_ROLE_KEY) return json({error:"Payment verification is not configured."},503,cors);
+      if(!env.RAZORPAY_KEY_ID||!env.RAZORPAY_KEY_SECRET||!env.SUPABASE_SERVICE_ROLE_KEY) return json({error:"Payment verification is not configured."},503,cors);
       try {
         const body=await request.json();
         const orderId=String(body?.razorpay_order_id||"");
@@ -921,7 +920,9 @@ export default {
 
     if(url.pathname==="/api/razorpay/webhook" && request.method==="POST") {
       if(!env.RAZORPAY_WEBHOOK_SECRET||!env.SUPABASE_SERVICE_ROLE_KEY) return json({error:"Webhook is not configured."},503);
-      const raw=await request.text();
+      let raw;
+      try { raw=await readLimitedBody(request,262144); }
+      catch { return json({error:"Webhook payload is too large or could not be read."},413); }
       const signature=request.headers.get("X-Razorpay-Signature")||"";
       const expected=await hmacHex(env.RAZORPAY_WEBHOOK_SECRET,raw);
       if(!safeEqual(expected,signature)) return json({error:"Invalid webhook signature."},400);
@@ -932,7 +933,8 @@ export default {
           if(entity.order_id&&entity.id&&entity.status==="captured"&&entity.currency==="INR"&&[49900,149900].includes(Number(entity.amount))) {
             const base=String(env.SUPABASE_URL||"").replace(/\/$/,"");
             const key=env.SUPABASE_SERVICE_ROLE_KEY;
-            const lookup=await fetch(base+"/rest/v1/payments?select=user_id,amount_minor,currency&provider=eq.razorpay&provider_order_id=eq."+encodeURIComponent(entity.order_id),{headers:{"apikey":key,"Authorization":`Bearer ${key}`}});
+            const lookup=await fetch(base+"/rest/v1/payments?select=user_id,amount_minor,currency,status&provider=eq.razorpay&provider_order_id=eq."+encodeURIComponent(entity.order_id),{headers:{"apikey":key,"Authorization":`Bearer ${key}`},signal:AbortSignal.timeout(10000)});
+            if(!lookup.ok) throw new Error("PAYMENT_LOOKUP_FAILED");
             const rows=await lookup.json();
             if(rows?.[0]?.user_id&&Number(rows[0].amount_minor)===Number(entity.amount)&&rows[0].currency===entity.currency)
               await serviceRpc(env,"activate_razorpay_payment",{p_user_id:rows[0].user_id,p_order_id:entity.order_id,p_payment_id:entity.id});
